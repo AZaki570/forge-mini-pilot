@@ -32,7 +32,8 @@ class Attempt(BaseModel):
 
 class Verdict(BaseModel):
     status: Literal["pass", "unclear", "retry"]
-    reason: str
+    reason: str  # full detail, for the clinician and logs
+    feedback: str = ""  # sent back to the agents on retry: never patient values or the other agent's answer
     answer: Scalar | None = None
     interpretations: list[str] = []
 

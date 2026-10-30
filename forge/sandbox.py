@@ -25,19 +25,50 @@ SAFE_CONVERSIONS = {
     "to_timedelta", "to_period", "to_timestamp", "to_pydatetime",
 }
 FILE_ATTRS = {"load", "save", "savez", "savez_compressed", "savetxt", "loadtxt", "genfromtxt",
-              "fromfile", "tofile", "memmap"}
+              "fromfile", "tofile", "memmap", "fromregex", "dump", "savefig", "plot", "style", "open",
+              "get_handle", "HDFStore", "ExcelWriter", "DataSource", "io", "lib"}
+# `pd.` and `np.` may only reach these names. Everything else in those modules (pd.io, np.lib, ...)
+# is off limits, which closes the paths to file and system access inside the libraries.
+PD_ALLOWED = {
+    "DataFrame", "Series", "Index", "Categorical", "Interval", "IntervalIndex", "Timestamp", "Timedelta",
+    "DateOffset", "NA", "NaT", "concat", "merge", "crosstab", "pivot_table", "melt", "cut", "qcut",
+    "factorize", "unique", "get_dummies", "date_range", "isna", "isnull", "notna", "notnull",
+    "to_datetime", "to_numeric", "to_timedelta",
+}
+NP_ALLOWED = {
+    "abs", "absolute", "all", "any", "arange", "argmax", "argmin", "argsort", "around", "array", "ceil",
+    "clip", "corrcoef", "count_nonzero", "cumprod", "cumsum", "diff", "digitize", "divide", "e", "exp",
+    "float64", "floor", "histogram", "inf", "int64", "isfinite", "isin", "isinf", "isnan", "log", "log10",
+    "log2", "logical_and", "logical_not", "logical_or", "max", "maximum", "mean", "median", "min",
+    "minimum", "nan", "nan_to_num", "nanmax", "nanmean", "nanmedian", "nanmin", "nanpercentile",
+    "nanprod", "nanstd", "nansum", "nanvar", "percentile", "pi", "prod", "quantile", "round", "select",
+    "sign", "sort", "sqrt", "std", "sum", "unique", "var", "where",
+}
+MODULE_ALLOWED = {"pd": PD_ALLOWED, "np": NP_ALLOWED}
 MAX_TEXT_ANSWER = 200
 
 # Runs inside the child process. Reads the frame and code from its working directory,
 # writes the outcome to result.json.
 RUNNER = r'''
-import builtins, json, math
+import builtins, json, math, resource, signal, sys
 import numpy as np
 import pandas as pd
+
+df = pd.read_pickle("frame.pkl")
+code = open("code.py").read()
+# From here on the process may not write file contents, and memory is capped where the OS allows.
+signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
+try:
+    resource.setrlimit(resource.RLIMIT_AS, (4 * 1024**3, 4 * 1024**3))
+except (ValueError, OSError):
+    pass
+out = sys.stdout
 
 SAFE = ("abs all any bool dict enumerate float int isinstance len list max min print range "
         "round set sorted str sum tuple zip True False None ValueError KeyError").split()
 safe_builtins = {name: getattr(builtins, name) for name in SAFE}
+safe_builtins["print"] = lambda *args, **kwargs: None  # stdout carries the result
 
 
 def convert(value):
@@ -49,14 +80,16 @@ def convert(value):
         if isinstance(value, float) and not math.isfinite(value):
             return None, "answer is NaN"
         return value, None
+    if isinstance(value, str) and value.strip().lower() in {"", "nan", "none", "nat", "inf", "-inf", "<na>"}:
+        return None, "answer is NaN or missing"
     if isinstance(value, str) and len(value) <= MAX_TEXT_ANSWER:
         return value, None
     return None, f"answer must be a number or short string, got {type(value).__name__}"
 
 
 try:
-    scope = {"__builtins__": safe_builtins, "df": pd.read_pickle("frame.pkl").copy(), "pd": pd, "np": np}
-    exec(open("code.py").read(), scope)
+    scope = {"__builtins__": safe_builtins, "df": df, "pd": pd, "np": np}
+    exec(code, scope)
     if "answer" not in scope:
         result = {"ok": False, "error": "code did not set answer"}
     else:
@@ -64,8 +97,8 @@ try:
         result = {"ok": error is None, "answer": answer, "error": error}
 except Exception as exc:
     result = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
-with open("result.json", "w") as f:
-    json.dump(result, f)
+out.write("\n" + json.dumps(result) + "\n")
+out.flush()
 '''.replace("MAX_TEXT_ANSWER", str(MAX_TEXT_ANSWER))
 
 
@@ -73,24 +106,36 @@ class UnsafeCode(ValueError):
     pass
 
 
+def _blocked_attr(attr: str) -> bool:
+    return (attr.startswith(("__", "read_")) or attr in FILE_ATTRS or attr in {"eval", "system"}
+            or (attr.startswith("to_") and attr not in SAFE_CONVERSIONS))
+
+
 def validate_code(code: str) -> None:
     try:
         tree = ast.parse(code)
-    except SyntaxError as exc:
-        raise UnsafeCode(f"code does not parse: {exc.msg}") from exc
+    except (SyntaxError, ValueError, MemoryError, RecursionError) as exc:
+        raise UnsafeCode(f"code does not parse ({type(exc).__name__})") from exc
+    module_roots = set()
     for node in ast.walk(tree):
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             raise UnsafeCode("imports are not allowed")
-        if isinstance(node, ast.Name) and (node.id in BANNED_NAMES or node.id.startswith("__")):
-            raise UnsafeCode(f"'{node.id}' is not allowed")
         if isinstance(node, ast.Attribute):
             attr = node.attr
-            if attr.startswith("__") or attr in {"eval", "system"}:
+            if isinstance(node.value, ast.Name) and node.value.id in MODULE_ALLOWED:
+                module_roots.add(id(node.value))
+                if attr not in MODULE_ALLOWED[node.value.id]:
+                    raise UnsafeCode(f"'{node.value.id}.{attr}' is not allowed")
+            if _blocked_attr(attr):
                 raise UnsafeCode(f"'.{attr}' is not allowed")
-            if attr.startswith("read_") or attr in FILE_ATTRS or (
-                attr.startswith("to_") and attr not in SAFE_CONVERSIONS
-            ):
-                raise UnsafeCode(f"'.{attr}' reads or writes files")
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and _blocked_attr(node.value):
+            raise UnsafeCode(f"the string '{node.value}' names a blocked method")
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            if node.id in BANNED_NAMES or node.id.startswith("__"):
+                raise UnsafeCode(f"'{node.id}' is not allowed")
+            if node.id in MODULE_ALLOWED and id(node) not in module_roots:
+                raise UnsafeCode(f"'{node.id}' may only be used as {node.id}.<function>")
 
 
 def columns_in_code(code: str, columns: Iterable[str]) -> set[str]:
@@ -113,24 +158,29 @@ class Sandbox:
             validate_code(code)
         except UnsafeCode as exc:
             return RunResult(ok=False, error=f"Unsafe code: {exc}")
+        result = self._execute(code, timeout)
+        if result.ok:
+            result.column_summary = self._column_summary(code)
+        return result
+
+    def _execute(self, code: str, timeout: float) -> RunResult:
+        """Runs code in the child process without the static check. Use run()."""
         with tempfile.TemporaryDirectory() as tmp:
             workdir = Path(tmp)
             self.df.to_pickle(workdir / "frame.pkl")
             (workdir / "code.py").write_text(code)
             try:
-                subprocess.run(
+                child = subprocess.run(
                     [sys.executable, "-I", "-c", RUNNER],
-                    cwd=workdir, env={}, timeout=timeout, capture_output=True,
+                    cwd=workdir, env={}, timeout=timeout, capture_output=True, text=True,
                 )
             except subprocess.TimeoutExpired:
                 return RunResult(ok=False, error=f"code timed out after {timeout:g} seconds")
-            result_file = workdir / "result.json"
-            if not result_file.exists():
-                return RunResult(ok=False, error="code crashed without a result")
-            result = RunResult(**json.loads(result_file.read_text()))
-        if result.ok:
-            result.column_summary = self._column_summary(code)
-        return result
+        lines = child.stdout.strip().splitlines()
+        try:
+            return RunResult(**json.loads(lines[-1]))
+        except (IndexError, ValueError, TypeError):
+            return RunResult(ok=False, error="code crashed without a result")
 
     def _column_summary(self, code: str) -> dict[str, list[float]]:
         summary = {}

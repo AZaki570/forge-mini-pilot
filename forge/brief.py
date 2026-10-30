@@ -40,4 +40,5 @@ def dataset_facts(df: pd.DataFrame, columns: dict[str, ColumnInfo]) -> dict:
         "ranges": {name: info.valid_range for name, info in columns.items() if info.valid_range},
         "all_columns": list(df.columns),
         "id_columns": ID_COLUMNS,
+        "blank_columns": {name for name in df.columns if df[name].isna().all()},
     }

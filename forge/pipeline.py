@@ -17,14 +17,17 @@ def _attempt(name: str, agent: Agent, question: str, brief: str, feedback: str |
     try:
         reply = agent(question, brief, feedback)
     except Exception as exc:  # a broken agent is a failed attempt, never a crash
-        return Attempt(agent=name, reply=AgentReply(code="", unit="value"),
-                       run=RunResult(ok=False, error=f"{type(exc).__name__}: {exc}"), columns_in_code=[])
-    run = sandbox.run(reply.code)
+        return _failed(name, AgentReply(code="", unit="value"), f"Agent error: {type(exc).__name__}: {exc}")
     try:
-        used = sorted(columns_in_code(reply.code, df.columns))
-    except SyntaxError:
-        used = []
+        run = sandbox.run(reply.code)
+        used = sorted(columns_in_code(reply.code, df.columns)) if run.ok else []
+    except Exception as exc:  # pathological code (e.g. parser overflow) is a failed attempt too
+        return _failed(name, reply, f"Unsafe code: could not be checked ({type(exc).__name__})")
     return Attempt(agent=name, reply=reply, run=run, columns_in_code=used)
+
+
+def _failed(name: str, reply: AgentReply, error: str) -> Attempt:
+    return Attempt(agent=name, reply=reply, run=RunResult(ok=False, error=error), columns_in_code=[])
 
 
 def ask(question: str, df: pd.DataFrame, columns: dict[str, ColumnInfo],
@@ -43,5 +46,6 @@ def ask(question: str, df: pd.DataFrame, columns: dict[str, ColumnInfo],
         if verdict.status == "unclear":
             lines = "\n".join(f"- {meaning}" for meaning in verdict.interpretations)
             return Answer(status="unclear", message=f"{CLARIFY_MESSAGE}\n{lines}", attempts=attempt_number)
-        feedback = verdict.reason
-    return Answer(status="cannot_verify", message=CANNOT_VERIFY_MESSAGE + feedback, attempts=max_retries + 1)
+        feedback = verdict.feedback
+        reason = verdict.reason
+    return Answer(status="cannot_verify", message=CANNOT_VERIFY_MESSAGE + reason, attempts=max_retries + 1)
