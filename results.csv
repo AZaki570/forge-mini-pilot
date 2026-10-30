@@ -1,0 +1,117 @@
+id,trap,gold,model,correct,code
+Q01,people vs days,40,40,True,"# Patients on mechanical ventilation at any point during their ICU stay
+patients_on_vent = (
+    df.groupby('patient_id')['mechanical_ventilation']
+      .max()  # any day with 1 -> 1
+)
+
+answer = int((patients_on_vent == 1).sum())"
+Q02,repeated patient info,61.6,61.64,True,"# Average age across unique patients
+answer = df.groupby(""patient_id"")[""age_years""].first().mean()
+answer"
+Q03,several steps,5,5,True,"# Patients who were ever ventilated (any ICU day)
+vent_patients = (
+    df.loc[df[""mechanical_ventilation""] == 1, ""patient_id""]
+    .dropna()
+    .unique()
+)
+
+# Among those, find their discharge location (any day; should be consistent per stay)
+discharge = (
+    df[df[""patient_id""].isin(vent_patients)]
+    .groupby(""patient_id"")[""icu_discharge_location""]
+    .agg(lambda x: x.mode().iat[0] if not x.mode().empty else x.dropna().iloc[0])
+)
+
+answer = int((discharge == ""Inpatient rehabilitation"").sum())"
+Q04,repeated patient info,9.0,9.0,True,"# % of unique patients with in-hospital death = 1
+patient_death = (
+    df.groupby('patient_id')['in_hospital_death']
+      .max()  # if any day indicates death, treat patient as dead
+)
+
+answer = round(100 * patient_death.mean(), 2)
+answer"
+Q05,people vs days,Cardiac,Cardiac,True,"# In-hospital mortality per primary_diagnosis_category
+# (death is defined at the ICU/stay level by in_hospital_death; take unique patient/visit combos)
+g = (
+    df.drop_duplicates(subset=[""patient_id"", ""icu_visit_id""])
+      .groupby(""primary_diagnosis_category"")[""in_hospital_death""]
+      .agg(n_stays=""count"", n_deaths=""sum"")
+)
+
+g[""mortality_rate""] = g[""n_deaths""] / g[""n_stays""]
+answer = g[""mortality_rate""].sort_values(ascending=False).index[0]
+
+answer"
+Q06,repeated patient info,3.0,3.0,True,"# Sepsis patients: compute ICU length of stay at the patient-level (deduplicate by patient_id)
+sepsis_patients = (
+    df.loc[df[""primary_diagnosis_category""] == ""Sepsis"", [""patient_id"", ""icu_visit_id"", ""icu_length_of_stay_days""]]
+    .drop_duplicates(subset=[""patient_id""])
+)
+
+answer = sepsis_patients[""icu_length_of_stay_days""].median()
+answer"
+Q07,blanks,2.15,2.15,True,"# Average of highest lactate (mmol/L) on ICU day 1
+# Note: NaN means lactate was not drawn; those rows are excluded by default in mean().
+day1 = df[df[""icu_day""] == 1]
+n_total = len(day1)
+n_excluded = day1[""highest_lactate_mmol_l""].isna().sum()
+avg_lactate = day1[""highest_lactate_mmol_l""].mean()
+
+answer = float(avg_lactate)
+answer"
+Q08,ever + blanks,5,5,True,"# Patients who ever had lactate > 4 mmol/L (ignore days without a lactate test = NaN)
+lactate_col = ""highest_lactate_mmol_l""
+
+patients_ever = (
+    df.loc[df[lactate_col].notna() & (df[lactate_col] > 4), ""patient_id""]
+      .nunique()
+)
+
+answer = patients_ever"
+Q09,blanks,261.0,261.0,True,"# Average lowest PaO2/FiO2 ratio on ventilated days
+col_ratio = ""lowest_pao2_fio2_ratio""
+col_vent = ""mechanical_ventilation""
+
+vent_mask = df[col_vent] == 1
+
+# Only count rows where the ratio was actually measured (not missing)
+valid = vent_mask & df[col_ratio].notna()
+excluded = (vent_mask & df[col_ratio].isna()).sum()
+
+mean_ratio = df.loc[valid, col_ratio].mean()
+
+answer = float(mean_ratio)
+# (excluded is not returned per instructions; it's computed to respect the rule about NaNs)"
+Q10,day filter,12,12,True,"# Patients who received vasopressors on ICU day 1
+first_day = df[df[""icu_day""] == 1]
+
+answer = int(first_day.loc[first_day[""vasopressor_use""] == 1, ""patient_id""].nunique())"
+Q11,days on purpose,58,58,True,"# Count patient-days (ICU day rows) with lowest MAP < 65
+mask = df['lowest_map_mmhg'].notna() & (df['lowest_map_mmhg'] < 65)
+
+answer = int(mask.sum())
+answer"
+Q12,names,31.6,31.6%,True,"# Patients who needed pressors at any point (any ICU day)
+pressor_patient_ids = (
+    df.loc[df[""vasopressor_use""] == 1, ""patient_id""]
+    .dropna()
+    .unique()
+)
+
+# Death outcome is at the Visit level; take one record per patient_id
+# (all rows for a patient share the same in_hospital_death value)
+patient_death = (
+    df.loc[df[""patient_id""].isin(pressor_patient_ids), [""patient_id"", ""in_hospital_death""]]
+    .drop_duplicates(subset=[""patient_id""])
+)
+
+n = len(patient_death)
+excluded_for_death_missing = patient_death[""in_hospital_death""].isna().sum()
+
+died = patient_death.loc[patient_death[""in_hospital_death""] == 1].shape[0]
+den = n - excluded_for_death_missing
+
+answer = f""{(died/den*100):.1f}%"" if den > 0 else ""NA""
+answer"

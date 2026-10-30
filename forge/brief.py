@@ -1,0 +1,43 @@
+"""Builds the dataset brief both agents read. Describes the data; never includes patient rows."""
+import pandas as pd
+
+from forge.prep import ColumnInfo, ID_COLUMNS
+
+COUNTING_RULES = """COUNTING RULES
+- Each row is ONE patient on ONE ICU day. Columns with level Patient or Visit repeat on every row of that patient.
+- "How many patients" means count each patient once (nunique of patient_id, or group by patient_id first).
+- Only count rows when the question is explicitly about days or patient-days.
+- Patient-level averages and percentages: deduplicate by patient_id first. Never average repeated rows.
+- "At any point" / "ever" means any day of the stay. "On day N" means icu_day == N.
+- Blank values mean the test was not drawn. Never fill them with 0. Pandas mean/median skip them; state how many were excluded if it matters.
+- If the question can mean two different things, set question_is_ambiguous true and list the meanings instead of guessing.
+"""
+
+
+def build_brief(df: pd.DataFrame, columns: dict[str, ColumnInfo]) -> str:
+    column_lines = []
+    for name, info in columns.items():
+        if name not in df.columns:
+            continue
+        missing_pct = round(100 * df[name].isna().mean(), 1)
+        detail = f"{info.units_or_values}" if info.units_or_values != "nan" else ""
+        column_lines.append(
+            f"- {name} [{info.level}, {info.dtype}] {detail}. {info.description} (missing: {missing_pct}%)"
+        )
+    size = (
+        f"DATASET SIZE: {len(df)} rows, {df['patient_id'].nunique()} patients "
+        f"(so a patient count can never exceed {df['patient_id'].nunique()} "
+        f"and a day count can never exceed {len(df)})."
+    )
+    return f"{size}\n\n{COUNTING_RULES}\nCOLUMNS\n" + "\n".join(column_lines)
+
+
+def dataset_facts(df: pd.DataFrame, columns: dict[str, ColumnInfo]) -> dict:
+    """Numbers the referee uses for sanity checks."""
+    return {
+        "n_rows": len(df),
+        "n_patients": int(df["patient_id"].nunique()),
+        "ranges": {name: info.valid_range for name, info in columns.items() if info.valid_range},
+        "all_columns": list(df.columns),
+        "id_columns": ID_COLUMNS,
+    }

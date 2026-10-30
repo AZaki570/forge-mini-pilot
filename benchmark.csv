@@ -1,0 +1,19 @@
+id,trap,question,gold_code,gold_answer,wrong_if_trapped
+Q01,people vs days,How many patients were on mechanical ventilation at any point during their ICU stay?,"answer = df.loc[df.mechanical_ventilation == 1, 'patient_id'].nunique()",40,110 (counted ventilator days)
+Q02,repeated patient info,What is the average age of the patients?,"answer = round(df.drop_duplicates('patient_id').age_years.mean(), 1)",61.6,63.6 (averaged over rows)
+Q03,several steps,How many patients who were ever ventilated were discharged to inpatient rehab?,"vent_ids = df.loc[df.mechanical_ventilation == 1, 'patient_id'].unique()
+patients = df.drop_duplicates('patient_id')
+answer = int(((patients.patient_id.isin(vent_ids)) & (patients.icu_discharge_location == 'Inpatient rehabilitation')).sum())",5,
+Q04,repeated patient info,What percentage of patients died in the hospital?,"answer = round(100 * df.drop_duplicates('patient_id').in_hospital_death.mean(), 1)",9.0,10.9 (averaged over rows)
+Q05,people vs days,Which admission diagnosis category has the highest in-hospital mortality rate?,"patients = df.drop_duplicates('patient_id')
+answer = patients.groupby('primary_diagnosis_category').in_hospital_death.mean().idxmax()",Cardiac,
+Q06,repeated patient info,What is the median ICU length of stay in days for sepsis patients?,"patients = df.drop_duplicates('patient_id')
+answer = float(patients.loc[patients.primary_diagnosis_category == 'Sepsis', 'icu_length_of_stay_days'].median())",3.0,6.0 (median over rows)
+Q07,blanks,What was the average highest lactate on ICU day 1?,"answer = round(df.loc[df.icu_day == 1, 'highest_lactate_mmol_l'].mean(), 2)",2.15,1.57 (blanks filled with 0)
+Q08,ever + blanks,How many patients ever had a lactate above 4 mmol/L?,"answer = df.loc[df.highest_lactate_mmol_l > 4, 'patient_id'].nunique()",5,"10 (counted days, not patients)"
+Q09,blanks,"On ventilated days, what was the average lowest PaO2/FiO2 ratio?","answer = round(df.loc[df.mechanical_ventilation == 1, 'lowest_pao2_fio2_ratio'].mean(), 1)",261.0,
+Q10,day filter,How many patients received vasopressors on their first ICU day?,"answer = int(df.loc[df.icu_day == 1, 'vasopressor_use'].sum())",12,
+Q11,days on purpose,How many patient-days had a lowest MAP below 65 mmHg?,answer = int((df.lowest_map_mmhg < 65).sum()),58,
+Q12,names,"Among patients who needed pressors at any point, what percentage died?","pressor_ids = df.loc[df.vasopressor_use == 1, 'patient_id'].unique()
+patients = df.drop_duplicates('patient_id')
+answer = round(100 * patients.loc[patients.patient_id.isin(pressor_ids), 'in_hospital_death'].mean(), 1)",31.6,42.3 (averaged over pressor days)
