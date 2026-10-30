@@ -1,57 +1,64 @@
-"""Runs every benchmark question through the pilot and scores it.
+"""Runs every benchmark question through the pipeline and scores it.
 
 Usage:
-    python score.py                              # calls your LLM for each question
-    python score.py --responses responses.json   # scores code you already have ({"Q01": "code", ...})
+    python3 score.py          # real LLM, provider from .env
+    python3 score.py --fake   # benchmark gold code, no LLM (checks the pipeline itself)
+
+WRONG means the pipeline said "verified" with an answer that does not match gold. It must stay 0.
+Writes results.csv in the current folder.
 """
-import json
-import sys
+import argparse
 
 import pandas as pd
 
-from pilot import ask, load_data, run_code
+from forge.agents import make_checker, make_writer
+from forge.fakes import BENCHMARK_PATH, gold_agent
+from forge.pipeline import ask
+from forge.prep import parse_dictionary
+from pilot import load_data
 
 
-def answers_match(model_answer, gold_answer, tolerance=0.06):
+def answers_match(answer, gold, tolerance=0.06) -> bool:
     try:
-        cleaned_answer = str(model_answer).strip().rstrip("%").strip()
-        return abs(float(cleaned_answer) - float(gold_answer)) <= tolerance
+        return abs(float(answer) - float(gold)) <= tolerance
     except (TypeError, ValueError):
-        return str(model_answer).strip().lower() == str(gold_answer).strip().lower()
+        return str(answer).strip().lower() == str(gold).strip().lower()
 
 
-def main():
-    benchmark = pd.read_csv("benchmark.csv")
-    saved_responses = None
-    if "--responses" in sys.argv:
-        with open(sys.argv[sys.argv.index("--responses") + 1]) as responses_file:
-            saved_responses = json.load(responses_file)
-        df, _ = load_data()
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--fake", action="store_true", help="use benchmark gold code instead of an LLM")
+    args = parser.parse_args()
 
-    result_rows = []
-    for _, benchmark_row in benchmark.iterrows():
-        if saved_responses is not None:
-            code = saved_responses.get(benchmark_row.id, "")
-            model_answer = run_code(code, df)
+    benchmark = pd.read_csv(BENCHMARK_PATH)
+    df, dictionary = load_data()
+    columns = parse_dictionary(dictionary)
+    if args.fake:
+        writer = checker = gold_agent()
+    else:
+        writer, checker = make_writer(), make_checker()
+
+    rows = []
+    for _, item in benchmark.iterrows():
+        result = ask(item.question, df, columns, writer, checker)
+        if result.status != "pass":
+            label = "CANT_VERIFY"
+        elif answers_match(result.answer, item.gold_answer):
+            label = "PASS"
         else:
-            model_answer, code = ask(benchmark_row.question)
-        if isinstance(model_answer, float):
-            model_answer = round(model_answer, 2)
-        is_correct = answers_match(model_answer, benchmark_row.gold_answer)
-        result_rows.append({
-            "id": benchmark_row.id,
-            "trap": benchmark_row.trap,
-            "gold": benchmark_row.gold_answer,
-            "model": model_answer,
-            "correct": is_correct,
-            "code": code,
-        })
-        print(f"{'PASS' if is_correct else 'FAIL'}  {benchmark_row.id}  gold={benchmark_row.gold_answer}  model={model_answer}")
+            label = "WRONG"
+        print(f"{label}  {item.id}  gold={item.gold_answer}  got={result.answer}")
+        rows.append({"id": item.id, "trap": item.trap, "label": label, "gold": item.gold_answer,
+                     "got": result.answer, "status": result.status, "attempts": result.attempts,
+                     "code": result.code, "message": result.message})
 
-    results = pd.DataFrame(result_rows)
+    results = pd.DataFrame(rows)
     results.to_csv("results.csv", index=False)
-    print(f"\nScore: {results.correct.sum()}/{len(results)}  (details in results.csv)")
+    counts = results.label.value_counts()
+    print(f"\nScore: {counts.get('PASS', 0)}/{len(results)} correct, {counts.get('WRONG', 0)} wrong, "
+          f"{counts.get('CANT_VERIFY', 0)} can't verify")
+    return 1 if counts.get("WRONG", 0) else 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

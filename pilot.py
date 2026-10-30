@@ -1,78 +1,69 @@
-"""Mini pilot: plain English question -> LLM writes pandas -> run it -> answer.
+"""Ask one question: confirm data fixes, then writer + checker + referee give a verified answer.
 
 Usage:
-    python pilot.py "How many patients were ventilated?"
+    python3 pilot.py "How many patients were ventilated?"            # real LLM, provider from .env
+    python3 pilot.py "How many patients were ventilated?" --fake     # benchmark gold code, no LLM
+    python3 pilot.py "..." --yes                                     # accept every suggested data fix
 
-Pick a provider in .env (see .env.example):
-    PROVIDER=openai | anthropic | azure
+Data paths come from .env (DATA_PATH, DICTIONARY_PATH); the defaults are the synthetic files in data/.
 """
-import re
-import sys
+import argparse
+import os
+from pathlib import Path
 
 import pandas as pd
+from dotenv import load_dotenv
 
-from forge import llm
+from forge.agents import make_checker, make_writer
+from forge.fakes import BENCHMARK_PATH, gold_agent
+from forge.pipeline import ask
+from forge.prep import apply_fixes, find_issues, parse_dictionary
 
-DATA_PATH = "data/icu_synthetic_patient_days.csv"
-DICTIONARY_PATH = "data/data_dictionary.csv"
-
-SYSTEM_PROMPT = """You are a careful clinical data analyst. You answer questions about a pandas
-DataFrame called `df` by writing Python code.
-
-Rules:
-- Each row is ONE patient on ONE ICU day. Columns with level Patient or Visit repeat on every row.
-- For questions about patients, deduplicate or group by patient_id first. Only count rows when the
-  question is about days.
-- Blank (NaN) lab values mean the test was not drawn. Never fill them with 0. Say how many were excluded
-  if it matters.
-- Use the data dictionary to map clinical words (e.g. "pressors", "MAP") to column names.
-- Write one ```python code block. Do not read files; `df` and `pd` already exist.
-- Store the final answer in a variable called `answer` (a number or short string).
-"""
+REPO_ROOT = Path(__file__).resolve().parent
 
 
-def load_data():
-    df = pd.read_csv(DATA_PATH)
-    dictionary = pd.read_csv(DICTIONARY_PATH)
-    return df, dictionary
+def load_data() -> tuple[pd.DataFrame, pd.DataFrame]:
+    load_dotenv()
+    data_path = os.getenv("DATA_PATH", str(REPO_ROOT / "data" / "icu_synthetic_patient_days.csv"))
+    dictionary_path = os.getenv("DICTIONARY_PATH", str(REPO_ROOT / "data" / "data_dictionary.csv"))
+    return pd.read_csv(data_path), pd.read_csv(dictionary_path)
 
 
-def build_prompt(question, df, dictionary):
-    dictionary_text = dictionary.to_csv(index=False)
-    sample_rows = df.head(3).to_csv(index=False)
-    return (
-        f"DATA DICTIONARY:\n{dictionary_text}\n"
-        f"FIRST 3 ROWS OF df:\n{sample_rows}\n"
-        f"QUESTION: {question}"
-    )
-
-
-def call_llm(user_prompt):
-    return llm.call_llm(SYSTEM_PROMPT, user_prompt)
-
-
-def extract_code(llm_text):
-    code_match = re.search(r"```(?:python)?\n(.*?)```", llm_text, re.DOTALL)
-    return code_match.group(1).strip() if code_match else llm_text.strip()
-
-
-def run_code(code, df):
-    scope = {"df": df.copy(), "pd": pd}
+def confirm(question: str) -> bool:
     try:
-        exec(code, scope)
-        return scope.get("answer", "ERROR: no `answer` variable")
-    except Exception as error:
-        return f"ERROR: {type(error).__name__}: {error}"
+        return input(f"{question} [y/n] ").strip().lower().startswith("y")
+    except EOFError:
+        return False
 
 
-def ask(question):
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("question", nargs="+")
+    parser.add_argument("--fake", action="store_true", help="use benchmark gold code instead of an LLM")
+    parser.add_argument("--yes", action="store_true", help="accept every suggested data fix")
+    args = parser.parse_args()
+    question = " ".join(args.question)
+
+    if args.fake and question not in set(pd.read_csv(BENCHMARK_PATH)["question"]):
+        print("--fake only knows the 12 questions in benchmark.csv. Ask one of those, or drop --fake.")
+        return 1
+
     df, dictionary = load_data()
-    llm_text = call_llm(build_prompt(question, df, dictionary))
-    code = extract_code(llm_text)
-    return run_code(code, df), code
+    columns = parse_dictionary(dictionary)
+    issues = find_issues(df, columns)
+    accepted = {issue.id for issue in issues if args.yes or confirm(issue.question)}
+    df, log = apply_fixes(df, issues, accepted)
+    for line in log:
+        print(f"Fixed {line}")
+
+    if args.fake:
+        writer = checker = gold_agent()
+    else:
+        writer, checker = make_writer(), make_checker()
+    result = ask(question, df, columns, writer, checker)
+    print(f"ANSWER: {result.answer}" if result.status == "pass" else result.message)
+    return 0
 
 
 if __name__ == "__main__":
-    user_question = " ".join(sys.argv[1:]) or "How many patients were ventilated?"
-    answer, code = ask(user_question)
-    print(f"CODE:\n{code}\n\nANSWER: {answer}")
+    raise SystemExit(main())
