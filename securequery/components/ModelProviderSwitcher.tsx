@@ -105,9 +105,9 @@ export function ModelProviderSwitcher() {
   };
 
   return (
-    <section className="space-y-2 border border-[#e5e7eb] bg-white p-3">
+    <section className="space-y-2.5 rounded-[10px] border border-[#e4deee] bg-white p-3">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[12px] font-medium text-[#111827]">Model provider</span>
+        <span className="text-[12px] font-semibold text-[#1c1a22]">Model provider</span>
         <span
           className="inline-flex items-center gap-1.5 text-[11px] text-[#374151]"
           role="status"
@@ -120,7 +120,7 @@ export function ModelProviderSwitcher() {
           {STATUS_LABELS[status]}
         </span>
       </div>
-      <div className="grid grid-cols-2 gap-1" role="group" aria-label="Choose model provider">
+      <div className="grid grid-cols-2 gap-1 rounded-[9px] bg-[#f3effa] p-[3px]" role="group" aria-label="Choose model provider">
         {PROVIDERS.map((item) => (
           <button
             key={item.id}
@@ -128,22 +128,22 @@ export function ModelProviderSwitcher() {
             aria-pressed={provider === item.id}
             disabled={busy || status === "loading"}
             onClick={() => changeProvider(item.id)}
-            className={`min-h-9 border px-1.5 py-1 text-[10px] leading-tight hover:border-[#6b7280] disabled:cursor-wait disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111827] ${
+            className={`min-h-9 rounded-[7px] px-1.5 py-1 text-[11px] leading-tight disabled:cursor-wait disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4e2a84] ${
               provider === item.id
-                ? "border-[#111827] bg-[#111827] text-white"
-                : "border-[#e5e7eb] text-[#374151]"
+                ? "bg-[#4e2a84] font-semibold text-white"
+                : "text-[#3d3a45] hover:bg-white"
             }`}
           >
             {item.label}
           </button>
         ))}
       </div>
-      <p className="text-[11px] leading-snug text-[#4b5563]">{message}</p>
+      <p className="text-[11px] leading-snug text-[#55525e]">{message}</p>
       <button
         type="button"
         onClick={checkConnection}
         disabled={busy || !provider || status === "loading"}
-        className="w-full border border-[#e5e7eb] px-2 py-1.5 text-left text-[11px] text-[#111827] hover:border-[#6b7280] disabled:cursor-wait disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111827]"
+        className="h-8 w-full rounded-lg border border-[#d9ccee] bg-white px-2 text-center text-[12px] font-semibold text-[#4e2a84] hover:bg-[#f7f3fc] disabled:cursor-wait disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4e2a84]"
       >
         {status === "checking" ? "Checking model…" : "Test selected model"}
       </button>

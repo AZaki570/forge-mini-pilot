@@ -18,14 +18,15 @@ export function HeaderBar() {
   const vars = activeDataset?.columns.length ?? 0;
 
   return (
-    <header className="flex h-16 shrink-0 items-center gap-4 border-b border-[#e5e7eb] bg-white px-5">
+    <header className="flex h-16 shrink-0 items-center gap-3.5 border-b border-[#e6e4eb] bg-white px-5">
       <div className="flex min-w-0 items-center gap-2">
-        <label className="text-[14px] text-[#6b7280]">Active Cohort</label>
+        <label htmlFor="active-cohort" className="text-[14px] text-[#6b6875]">Active Cohort</label>
         <select
+          id="active-cohort"
           value={activeId ?? ""}
           disabled={!datasets.length}
           onChange={(e) => setActiveId(e.target.value)}
-          className="h-10 max-w-[260px] truncate border border-[#e5e7eb] bg-[#f8f9fa] px-3 text-[15px] text-[#111827] outline-none focus:border-[#111827] disabled:opacity-50"
+          className="h-10 max-w-[260px] truncate rounded-lg border border-[#e6e4eb] bg-[#fafafb] px-3 text-[15px] font-medium text-[#1c1a22] outline-none focus:border-[#4e2a84] disabled:opacity-50"
         >
           {!datasets.length && <option value="">No cohort mounted</option>}
           {datasets.map((d) => (
@@ -37,28 +38,29 @@ export function HeaderBar() {
       </div>
 
       <div className="hidden items-center gap-2 md:flex">
-        <span className="font-mono text-[14px] text-[#111827]">
-          (N = {n} records, {vars} vars)
+        <span className="whitespace-nowrap rounded-full bg-[#f1ecf8] px-3 py-1.5 text-[13px] font-semibold text-[#4e2a84]">
+          N = {n} records · {vars} vars
         </span>
-        <span className="border border-[#e5e7eb] px-2.5 py-1 text-[11px] uppercase tracking-wide text-[#374151]">
+        <span className="whitespace-nowrap rounded-full bg-[#e6f4f1] px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-[#0f766e]">
           Zero-LLM Data Access
         </span>
       </div>
 
       <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-3 sm:max-w-lg">
         <div className="relative flex-1">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9ca3af]" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9ca3af]" aria-hidden />
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Filter records / variables…"
-            className="h-10 w-full border border-[#e5e7eb] bg-[#f8f9fa] pl-10 pr-3 text-[15px] text-[#111827] outline-none focus:border-[#111827]"
+            aria-label="Filter records or variables"
+            className="h-10 w-full rounded-lg border border-[#e6e4eb] bg-[#fafafb] pl-10 pr-3 text-[15px] text-[#1c1a22] outline-none focus:border-[#4e2a84]"
           />
         </div>
         <button
           type="button"
           onClick={openImportModal}
-          className="flex h-10 shrink-0 items-center gap-2 border border-[#111827] bg-white px-4 text-[15px] text-[#111827] hover:bg-[#f8f9fa]"
+          className="flex h-10 shrink-0 items-center gap-2 rounded-lg border border-[#d4d0dd] bg-white px-4 text-[15px] text-[#1c1a22] hover:bg-[#fafafb]"
         >
           <Upload className="h-4 w-4" />
           Import CSV
