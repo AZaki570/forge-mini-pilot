@@ -1,4 +1,31 @@
-pandas
-python-dotenv
+# Pinned versions that pass the test suite. Change one at a time and re-run the tests.
+# Used by `npm run dev:api` (uv run --with-requirements requirements.txt).
+
+# Data
+pandas==3.0.2
+numpy==2.2.6
+duckdb==1.5.6
+
+# Backend
+fastapi==0.136.0
+uvicorn==0.44.0
+pydantic==2.13.2
+python-dotenv==1.2.2
+
+# SQL agent
+sqlglot==30.30.0
+langchain==1.2.12
+langchain-core==1.7.6
+langchain-openai==1.1.11
+langchain-anthropic==1.7.10
+langgraph==1.1.2
+langgraph-prebuilt==1.0.8
+langgraph-checkpoint==4.0.1
+langgraph-sdk==0.3.11
+
+# Mini pilot (pilot.py)
 openai
 anthropic
+
+# Tests
+pytest

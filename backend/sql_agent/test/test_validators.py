@@ -25,6 +25,21 @@ def test_validate_sql_accepts_case_expression():
     assert result["valid"] is True
 
 
+def test_validate_sql_accepts_single_branch_case():
+    result = validate_sql(
+        "SELECT COUNT(DISTINCT CASE WHEN mechanical_ventilation = 1 "
+        "THEN patient_id END) AS n FROM patients"
+    )
+    assert result["valid"] is True
+
+
+def test_validate_sql_still_rejects_unlisted_function_inside_case():
+    result = validate_sql(
+        "SELECT CASE WHEN age_years < 30 THEN read_csv('x') ELSE 'b' END FROM patients"
+    )
+    assert result["valid"] is False
+
+
 def test_validate_sql_rejects_unsafe_query():
     result = validate_sql("DROP TABLE patients")
     assert result["valid"] is False

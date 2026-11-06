@@ -233,6 +233,17 @@ def _query(request: QueryRequest) -> QueryResponse:
 
     task_type = None
     model_provider = get_active_model_provider()
+    configuration = get_model_selection_status(model_provider)
+    if not configuration["configured"]:
+        # Names of the missing settings only, never their values.
+        missing = ", ".join(configuration["missing"])
+        return QueryResponse(
+            result=build_error_final_result(
+                question=request.question,
+                error=f"The AI model isn't set up yet. Missing settings: {missing}.",
+                task_type=None,
+            )
+        )
     try:
         # Classification is a separate first call, before the SQL workflow starts.
         task_type = classify_task(
