@@ -10,6 +10,10 @@ COUNTING_RULES = """COUNTING RULES
 - Patient-level averages and percentages: deduplicate by patient_id first. Never average repeated rows.
 - "At any point" / "ever" means any day of the stay. "On day N" means icu_day == N.
 - Blank values mean the test was not drawn. Never fill them with 0. Pandas mean/median skip them; state how many were excluded if it matters.
+- "How many ICU stays" means count distinct icu_visit_id. A patient readmitted to the ICU has several stays.
+- Per-group count (n_column) in a table of means, medians or percents: the number of units (patients, ICU stays or days, matching the answer's unit) in that group that have a recorded value for the measure.
+- Age or value bands are labelled low-high, for example 18-29 and 30-49, and 65+ for an open-ended top band.
+- "Which group has the most / least ...": answer with the group's label as a single value (unit "text").
 - If the question can mean two different things, set question_is_ambiguous true and list the meanings instead of guessing.
 """
 

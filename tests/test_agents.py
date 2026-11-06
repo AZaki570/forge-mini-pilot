@@ -4,7 +4,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from forge.agents import CHECKER_SYSTEM, WRITER_SYSTEM, make_checker, make_writer, parse_reply
+from forge.agents import CHECKER_SYSTEM, REPLY_FORMAT, WRITER_SYSTEM, make_checker, make_writer, parse_reply, shaped
 from forge.pipeline import ask
 
 BENCHMARK = pd.read_csv(Path(__file__).resolve().parent.parent / "benchmark.csv").set_index("id")
@@ -82,3 +82,31 @@ def test_garbage_llm_reply_ends_in_cannot_verify(df, columns):
     llm = fake_llm("I am not sure, sorry.")
     result = ask(Q01.question, df, columns, make_writer(llm), make_checker(llm))
     assert result.status == "cannot_verify"
+
+
+def test_reply_format_mentions_new_fields():
+    for needed in ["denominator", "key_columns", "n_column", "icu_stays", "DataFrame"]:
+        assert needed in REPLY_FORMAT
+
+
+def test_parse_reply_reads_key_columns():
+    reply = parse_reply(json.dumps({"code": "answer = 1", "unit": "percent", "denominator": "patients",
+                                    "key_columns": ["sex"], "n_column": "n"}))
+    assert reply.key_columns == ["sex"]
+    assert reply.n_column == "n"
+    assert reply.denominator == "patients"
+
+
+@pytest.mark.parametrize("shape, line", [
+    ("scalar", "Answer shape: a single value."),
+    ("table", "Answer shape: a table, one row per group, with key_columns and n_column declared."),
+])
+def test_shaped_appends_shape_line(shape, line):
+    seen = []
+
+    def agent(question, brief, feedback):
+        seen.append((question, brief, feedback))
+        return parse_reply(json.dumps(Q01_REPLY))
+
+    shaped(agent, shape)("How many?", "THE BRIEF", "fb")
+    assert seen == [(f"How many?\n\n{line}", "THE BRIEF", "fb")]

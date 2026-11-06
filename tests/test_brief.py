@@ -28,3 +28,9 @@ def test_dataset_facts(df, columns):
 
 def test_dataset_facts_counts_stays(df, columns):
     assert dataset_facts(df, columns)["n_stays"] == 100
+
+
+def test_counting_rules_define_n_bands_and_stays(df, columns):
+    brief = build_brief(df, columns)
+    for needed in ["recorded value", "18-29", "65+", "icu_visit_id", "single value"]:
+        assert needed in brief

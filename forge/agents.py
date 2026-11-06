@@ -1,7 +1,7 @@
 """LLM-backed writer and checker. They see the dataset brief only, never patient rows."""
 import json
 import re
-from typing import Callable
+from typing import Callable, Literal
 
 from pydantic import ValidationError
 
@@ -9,8 +9,11 @@ from forge.contracts import Agent, AgentReply
 from forge.llm import call_llm
 
 REPLY_FORMAT = """Reply with ONE JSON object, inside a ```json fenced block, with these fields:
-- "code": pandas code. A DataFrame `df` and the module `pd` already exist. The code must set a variable named `answer` to a single number or a short string.
-- "unit": what `answer` counts or measures. One of "patients", "days", "percent", "value", "text".
+- "code": pandas code. A DataFrame `df` and the module `pd` already exist. The code must set a variable named `answer` to a single number, a short string, or a small DataFrame (at most 100 rows, one row per group) when the answer is a table.
+- "unit": what `answer` (or each value in the table) counts or measures. One of "patients", "icu_stays", "days" (patient-days), "percent", "value", "text".
+- "denominator": for a percent, what it is out of: "patients", "icu_stays" or "days". Otherwise null.
+- "key_columns": for a table, the names of the grouping columns in your DataFrame, in order. Otherwise an empty list.
+- "n_column": for a table of means, medians or percents, the name of the per-group count column (see the COUNTING RULES). Otherwise null.
 - "columns_used": list of the column names the code uses.
 - "assumptions": list of short sentences, each one choice you made in reading the question.
 - "question_is_ambiguous": true or false.
@@ -53,6 +56,19 @@ def parse_reply(text: str) -> AgentReply:
         raise ValueError(f"reply JSON is malformed: {exc}") from exc
     except ValidationError as exc:
         raise ValueError(f"reply is missing or has bad fields: {exc}") from exc
+
+
+SHAPE_LINES = {
+    "scalar": "Answer shape: a single value.",
+    "table": "Answer shape: a table, one row per group, with key_columns and n_column declared.",
+}
+
+
+def shaped(agent: Agent, shape: Literal["scalar", "table"]) -> Agent:
+    """Tells an agent which answer shape to return, without showing it any other answer."""
+    def shaped_agent(question: str, brief: str, feedback: str | None) -> AgentReply:
+        return agent(f"{question}\n\n{SHAPE_LINES[shape]}", brief, feedback)
+    return shaped_agent
 
 
 def _make_agent(system: str, llm: Callable[[str, str], str]) -> Agent:
