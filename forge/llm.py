@@ -18,6 +18,27 @@ def _require(name: str) -> str:
     return value
 
 
+def _first_env(*names: str) -> str | None:
+    return next((os.getenv(name) for name in names if os.getenv(name)), None)
+
+
+def _azure_settings() -> dict[str, str]:
+    """Reads the team's AZURE_OPENAI_* names first, then the older names, same as the SQL agent."""
+    names = {
+        "endpoint": ("AZURE_OPENAI_ENDPOINT", "AZURE_ENDPOINT"),
+        "api_key": ("AZURE_OPENAI_API_KEY", "API_KEY"),
+        "deployment": ("AZURE_OPENAI_DEPLOYMENT", "MODEL"),
+    }
+    settings = {}
+    for field, options in names.items():
+        value = _first_env(*options)
+        if not value:
+            raise RuntimeError(f"Missing {options[0]}. Set it in .env (copy .env.example).")
+        settings[field] = value
+    settings["api_version"] = _first_env("AZURE_OPENAI_API_VERSION", "AZURE_API_VERSION") or "2024-12-01-preview"
+    return settings
+
+
 def call_llm(system_prompt: str, user_prompt: str) -> str:
     provider = os.getenv("PROVIDER", "openai").lower()
     model = os.getenv("MODEL")
@@ -35,14 +56,15 @@ def call_llm(system_prompt: str, user_prompt: str) -> str:
 
     if provider == "azure":
         from openai import AzureOpenAI
+        azure = _azure_settings()
         client = AzureOpenAI(
-            api_key=_require("API_KEY"),
-            azure_endpoint=_require("AZURE_ENDPOINT"),
-            api_version=os.getenv("AZURE_API_VERSION", "2024-12-01-preview"),
+            api_key=azure["api_key"],
+            azure_endpoint=azure["endpoint"],
+            api_version=azure["api_version"],
         )
         # On Azure, `model` is the deployment name, e.g. gpt-5.4-nano.
         response = client.chat.completions.create(
-            model=_require("MODEL"),
+            model=azure["deployment"],
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
