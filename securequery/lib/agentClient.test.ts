@@ -58,4 +58,49 @@ describe("mapAgentResultToAnalysis", () => {
     expect(mapped.chartData).toHaveLength(2);
     expect(mapped.compatibleCharts).toEqual([]);
   });
+
+  it("maps an agreed cross-check", () => {
+    const payload = result({
+      metadata: {
+        sql: "SELECT 1",
+        verified: true,
+        cross_check: { status: "agreed", reason: null, rounds: 1 },
+      },
+    });
+    const mapped = mapAgentResultToAnalysis(payload, payload.question);
+
+    expect(mapped.crossCheck).toEqual({ status: "agreed", reason: null, rounds: 1 });
+    expect(mapped.chartData).toHaveLength(2);
+  });
+
+  it("maps a disagreed cross-check and drops every answer value", () => {
+    const payload = result({
+      status: "error",
+      error: "I couldn't verify this answer.",
+      metadata: {
+        sql: "SELECT 1",
+        verified: false,
+        cross_check: {
+          status: "disagreed",
+          reason: "Two independent checks got different results.",
+          rounds: 3,
+        },
+      },
+    });
+    const mapped = mapAgentResultToAnalysis(payload, payload.question);
+
+    expect(mapped.crossCheck?.status).toBe("disagreed");
+    expect(mapped.headline).toBe("I couldn't verify this answer.");
+    expect(mapped.interpretation).toBe("Two independent checks got different results.");
+    expect(mapped.chartData).toEqual([]);
+    expect(mapped.tableRows).toEqual([]);
+    expect(mapped.compatibleCharts).toEqual([]);
+    expect(mapped.kpis.find((kpi) => kpi.label === "Answer")?.value).toBe("—");
+    expect(mapped.sql).toContain("SELECT 1");
+  });
+
+  it("treats a missing cross-check as null", () => {
+    const mapped = mapAgentResultToAnalysis(result(), "q");
+    expect(mapped.crossCheck).toBeNull();
+  });
 });

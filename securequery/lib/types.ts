@@ -48,6 +48,13 @@ export interface KpiCell {
   sub?: string;
 }
 
+/** Result of the backend's independent second check (separate from SQL verification). */
+export interface CrossCheckResult {
+  status: "agreed" | "disagreed" | "not_checked";
+  reason: string | null;
+  rounds: number;
+}
+
 export interface AnalysisResult {
   id: string;
   question: string;
@@ -67,6 +74,7 @@ export interface AnalysisResult {
   tableColumns: string[];
   tableRows: Record<string, string | number>[];
   sql: string;
+  crossCheck?: CrossCheckResult | null;
   methodology: {
     testName: string;
     testStatistic: string;

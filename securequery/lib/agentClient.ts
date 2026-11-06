@@ -1,4 +1,4 @@
-import type { AnalysisResult, ChartKind, PrepIssue } from "./types";
+import type { AnalysisResult, ChartKind, CrossCheckResult, PrepIssue } from "./types";
 
 /** JSON shape returned by FastAPI `SQLAgentOutput`. */
 export interface FinalResultPayload {
@@ -35,6 +35,7 @@ export interface FinalResultPayload {
     tables_used?: string[];
     assumptions?: string[];
     verified?: boolean;
+    cross_check?: CrossCheckResult | null;
   } | null;
   error?: string | null;
   clarification_question?: string | null;
@@ -106,8 +107,11 @@ export function mapAgentResultToAnalysis(
   const presentation = payload.presentation;
   const answer = payload.answer;
   const meta = payload.metadata;
+  const crossCheck = meta?.cross_check ?? null;
+  // A disagreed answer must never show a number, table or chart, even if one was sent.
+  const disagreed = crossCheck?.status === "disagreed";
 
-  const chartData = (data?.rows ?? []).map((row) => {
+  const chartData = (disagreed ? [] : data?.rows ?? []).map((row) => {
     const out: Record<string, string | number | null> = {};
     for (const [k, v] of Object.entries(row)) {
       out[k] =
@@ -128,7 +132,7 @@ export function mapAgentResultToAnalysis(
     for (const [key, value] of Object.entries(row)) out[key] = value ?? "";
     return out;
   });
-  if (tableRows.length === 0 && answer?.value !== undefined && answer.value !== null) {
+  if (!disagreed && tableRows.length === 0 && answer?.value !== undefined && answer.value !== null) {
     tableRows.push({ Answer: String(answer.display_value ?? answer.value) });
   }
 
@@ -146,8 +150,9 @@ export function mapAgentResultToAnalysis(
         ? payload.clarification_question ?? "Clarification required"
         : presentation?.title ?? answer?.title ?? "Query result";
 
-  const interpretation =
-    payload.status === "error"
+  const interpretation = disagreed
+    ? (crossCheck?.reason ?? "Two independent checks did not agree.")
+    : payload.status === "error"
       ? (payload.error ?? "The SQL agent returned an error.")
       : payload.status === "clarification_required"
         ? (payload.clarification_question ?? "")
@@ -180,7 +185,7 @@ export function mapAgentResultToAnalysis(
     },
     {
       label: "Answer",
-      value: answer?.display_value ?? answer?.value?.toString() ?? "—",
+      value: disagreed ? "—" : answer?.display_value ?? answer?.value?.toString() ?? "—",
       sub: answer?.type ?? "—",
     },
   ];
@@ -224,6 +229,7 @@ export function mapAgentResultToAnalysis(
       .filter(Boolean)
       .map((sql, index) => `${index === 0 ? "-- Answer query" : "-- Chart data query"}\n${sql}`)
       .join("\n\n") || "-- no sql returned",
+    crossCheck,
     methodology: {
       testName: "SQL agent (LangGraph)",
       testStatistic: meta?.verified ? "executed" : "—",
@@ -231,6 +237,24 @@ export function mapAgentResultToAnalysis(
       variableRoles: meta?.assumptions?.join("; ") || "See agent assumptions",
     },
   };
+}
+
+/** Saves the question, reason and SQL for the data team. Never sends result rows. */
+export async function sendDataTeamReport(input: {
+  question: string;
+  reason: string | null;
+  sql: string | null;
+}): Promise<boolean> {
+  try {
+    const res = await fetch("/api/agent/data-team-report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question: input.question, reason: input.reason, sql: input.sql }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
 export interface AgentMountResponse {

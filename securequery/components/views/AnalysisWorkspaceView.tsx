@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useDataset } from "@/context/DatasetProvider";
 import { AnalysisChart, KpiStrip } from "@/components/AnalysisChart";
 import { NoDatasetPlaceholder } from "@/components/NoDatasetPlaceholder";
+import { sendDataTeamReport } from "@/lib/agentClient";
 import { pickChartKind, SUGGESTED_PROMPTS } from "@/lib/queryEngine";
 import type { AnalysisResult, ChartEngine, ChartKind } from "@/lib/types";
 
@@ -22,6 +23,7 @@ export function AnalysisWorkspaceView() {
   const [chartKind, setChartKind] = useState<ChartKind>("BAR");
   const [chartEngine, setChartEngine] = useState<ChartEngine>("echarts");
   const scrollRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   const latest = thread[thread.length - 1] ?? null;
   const effectiveChart = latest
@@ -40,6 +42,11 @@ export function AnalysisWorkspaceView() {
     { id: "sql", label: "SQL Query" },
     { id: "method", label: "Methodology" },
   ];
+
+  const onRephrase = (q: string) => {
+    setInput(q);
+    inputRef.current?.focus();
+  };
 
   const onSubmit = (q: string) => {
     const trimmed = q.trim();
@@ -77,7 +84,7 @@ export function AnalysisWorkspaceView() {
           )}
 
           {thread.map((msg) => (
-            <ChatTurn key={msg.id} msg={msg} />
+            <ChatTurn key={msg.id} msg={msg} onRephrase={onRephrase} />
           ))}
 
           {pendingQuestion && (
@@ -110,6 +117,7 @@ export function AnalysisWorkspaceView() {
             className="flex gap-2"
           >
             <input
+              ref={inputRef}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder="Natural-language clinical question…"
@@ -302,19 +310,98 @@ function AssistantLoadingBubble() {
   );
 }
 
-function ChatTurn({ msg }: { msg: AnalysisResult }) {
+function ChatTurn({
+  msg,
+  onRephrase,
+}: {
+  msg: AnalysisResult;
+  onRephrase: (question: string) => void;
+}) {
   return (
     <div className="space-y-3">
       <UserBubble text={msg.question} />
       <AssistantMessageRow>
-        <h3 className="mb-1.5 text-[15px] font-semibold leading-snug text-[#111827]">
-          {msg.headline}
-        </h3>
-        <p className="mb-3 text-[14px] leading-relaxed text-[#374151]">
-          {msg.interpretation}
-        </p>
-        <KpiStrip kpis={msg.kpis} />
+        {msg.crossCheck?.status === "disagreed" ? (
+          <CannotVerifyCard msg={msg} onRephrase={onRephrase} />
+        ) : (
+          <>
+            {msg.crossCheck?.status === "agreed" ? (
+              <p className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-[#bbf7d0] bg-[#f0fdf4] px-2.5 py-0.5 text-[12px] font-medium text-[#166534]">
+                <span aria-hidden>✓</span> Checked by two independent methods
+              </p>
+            ) : null}
+            <h3 className="mb-1.5 text-[15px] font-semibold leading-snug text-[#111827]">
+              {msg.headline}
+            </h3>
+            <p className="mb-3 text-[14px] leading-relaxed text-[#374151]">
+              {msg.interpretation}
+            </p>
+            <KpiStrip kpis={msg.kpis} />
+          </>
+        )}
       </AssistantMessageRow>
+    </div>
+  );
+}
+
+type ReportState = "idle" | "sending" | "sent" | "failed";
+
+const REPORT_LABEL: Record<ReportState, string> = {
+  idle: "Send to data team",
+  sending: "Sending…",
+  sent: "Sent to data team",
+  failed: "Couldn't send. Try again",
+};
+
+/** Shown when the two checks never agreed. Deliberately has no number, table or chart. */
+function CannotVerifyCard({
+  msg,
+  onRephrase,
+}: {
+  msg: AnalysisResult;
+  onRephrase: (question: string) => void;
+}) {
+  const [report, setReport] = useState<ReportState>("idle");
+
+  const onReport = async () => {
+    setReport("sending");
+    const saved = await sendDataTeamReport({
+      question: msg.question,
+      reason: msg.crossCheck?.reason ?? null,
+      sql: msg.sql,
+    });
+    setReport(saved ? "sent" : "failed");
+  };
+
+  return (
+    <div className="space-y-3">
+      <h3 className="text-[15px] font-semibold leading-snug text-[#111827]">
+        I couldn&apos;t verify this answer
+      </h3>
+      <p className="text-[14px] leading-relaxed text-[#374151]">{msg.interpretation}</p>
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => onRephrase(msg.question)}
+          className="h-8 rounded-md border border-[#111827] bg-[#111827] px-3 text-[13px] text-white"
+        >
+          Rephrase
+        </button>
+        <button
+          type="button"
+          onClick={onReport}
+          disabled={report === "sending" || report === "sent"}
+          className="h-8 rounded-md border border-[#e5e7eb] bg-white px-3 text-[13px] text-[#111827] hover:border-[#111827] disabled:opacity-60"
+        >
+          {REPORT_LABEL[report]}
+        </button>
+      </div>
+      <details className="text-[12px] text-[#6b7280]">
+        <summary className="cursor-pointer select-none">Show SQL</summary>
+        <pre className="mt-2 overflow-x-auto border border-[#e5e7eb] bg-[#f8f9fa] p-2 font-mono text-[12px] text-[#111827]">
+          {msg.sql}
+        </pre>
+      </details>
     </div>
   );
 }
