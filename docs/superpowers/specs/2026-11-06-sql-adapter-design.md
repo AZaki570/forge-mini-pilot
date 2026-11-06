@@ -125,7 +125,7 @@ Retry feedback to both agents uses the existing `Verdict.feedback` style: what k
 
 - Fake SQL agent + fake checker (no LLM) for: scalar agree, table agree, unit mismatch, denominator mismatch, missing group, `n` mismatch with equal averages, value mismatch, truncated table, clarification passthrough, error passthrough, feedback contains no values.
 - The 12 benchmark questions through the backend path with gold fakes: all `agreed`, 0 wrong.
-- One real Azure run on the synthetic benchmark after the fakes pass.
+- **No real API calls in this build.** The team isn't allowed to call the Azure API yet, so every test uses local fakes (fake SQL generator, fake checker LLM). A real Azure run on the synthetic benchmark comes later, only once the team says API calls are allowed.
 
 ## My calls (Tyrone hasn't decided these)
 
