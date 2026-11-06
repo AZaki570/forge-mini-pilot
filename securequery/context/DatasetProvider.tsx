@@ -302,6 +302,13 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
       setPendingQuestion(trimmed);
       setAgentProgress(null);
       try {
+        // Check the agent first (3 second limit) so an offline server
+        // doesn't leave the chat waiting before the local fallback runs.
+        const agentReachable = await fetch("/api/agent/health", { cache: "no-store" })
+          .then((res) => (res.ok ? res.json() : null))
+          .then((data: { reachable?: boolean } | null) => Boolean(data?.reachable))
+          .catch(() => false);
+        if (!agentReachable) throw new Error("AGENT_OFFLINE");
         if (lastSyncedId.current !== activeDataset.id) {
           const response = await syncDatasetToSqlAgent(activeDataset);
           if (!response.confirmation_required) {

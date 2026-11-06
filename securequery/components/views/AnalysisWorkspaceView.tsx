@@ -128,7 +128,7 @@ export function AnalysisWorkspaceView() {
             <input
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Natural-language clinical question…"
+              placeholder="Ask a question"
               disabled={agentBusy}
               aria-label="Ask a question"
               className="h-10 flex-1 rounded-lg border border-[#d4d0dd] px-3 text-[14px] outline-none focus:border-[#4e2a84] disabled:bg-[#fafafb]"

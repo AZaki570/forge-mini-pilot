@@ -7,9 +7,6 @@ import {
   CartesianGrid,
   Cell,
   LabelList,
-  Legend,
-  Pie,
-  PieChart,
   ResponsiveContainer,
   Scatter,
   ScatterChart,
@@ -25,7 +22,7 @@ import {
 } from "@/lib/datasetInsights";
 import { fmtNum } from "@/lib/stats";
 
-const TYPE_COLORS = ["#1c1a22", "#a9a5b3", "#55525e", "#d4d0dd"];
+const TYPE_COLORS = ["#4e2a84", "#b9a3dc", "#7c5cb8", "#e4daf2"];
 const CATEGORY_COLORS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#6250d6", "#008300", "#e34948"];
 const HIST_SOFT = "#86b6ef";
 const HIST_MEDIAN = "#256abf";
@@ -144,7 +141,7 @@ export function DatasetInsightsView() {
                   ✓
                 </span>
                 <span className="text-[15px] font-semibold text-[#14532d]">
-                  No blank cells in any of the {insights.missingness.length} variables
+                  No blank cells in any of the {activeDataset.columns.length} variables
                 </span>
               </div>
             ) : (
@@ -194,25 +191,44 @@ export function DatasetInsightsView() {
 
           <div className="grid gap-4 sm:grid-cols-2">
             <ChartCard title="Variable types" subtitle="Inferred at CSV ingest">
-              <ResponsiveContainer width="100%" height={200}>
-                <PieChart>
-                  <Pie
-                    data={insights.typeMix}
-                    dataKey="count"
-                    nameKey="type"
-                    innerRadius={44}
-                    outerRadius={70}
-                    stroke="#ffffff"
-                    strokeWidth={2}
-                  >
-                    {insights.typeMix.map((_, typeIndex) => (
-                      <Cell key={typeIndex} fill={TYPE_COLORS[typeIndex % TYPE_COLORS.length]} />
-                    ))}
-                  </Pie>
-                  <Tooltip />
-                  <Legend wrapperStyle={{ fontSize: 12 }} />
-                </PieChart>
-              </ResponsiveContainer>
+              {(() => {
+                const total = insights.typeMix.reduce((sum, item) => sum + item.count, 0) || 1;
+                return (
+                  <div className="flex min-h-[160px] flex-col justify-center gap-4">
+                    <div className="flex h-4 overflow-hidden rounded-full bg-[#f1ecf8]">
+                      {insights.typeMix.map((item, typeIndex) => (
+                        <div
+                          key={item.type}
+                          style={{
+                            width: `${(item.count / total) * 100}%`,
+                            background: TYPE_COLORS[typeIndex % TYPE_COLORS.length],
+                          }}
+                        />
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      {insights.typeMix.map((item, typeIndex) => (
+                        <div key={item.type} className="flex flex-col gap-0.5">
+                          <span className="flex items-center gap-1.5 text-[12px] capitalize text-[#6b6875]">
+                            <span
+                              aria-hidden
+                              className="h-2.5 w-2.5 rounded-full"
+                              style={{ background: TYPE_COLORS[typeIndex % TYPE_COLORS.length] }}
+                            />
+                            {item.type}
+                          </span>
+                          <span className="text-[26px] font-bold leading-tight tabular-nums text-[#1c1a22]">
+                            {item.count}
+                          </span>
+                          <span className="text-[12px] text-[#6b6875]">
+                            {fmtNum((item.count / total) * 100, 0)}% of variables
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
             </ChartCard>
 
             <ChartCard
@@ -462,23 +478,50 @@ export function DatasetInsightsView() {
                   <td className="px-4 py-2 text-[#1c1a22]">{c.variable}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{c.n}</td>
                   <td className="px-3 py-2 text-right tabular-nums">
-                    {fmtNum(c.missingPct, 1)}
+                    {c.missingPct > 0 ? (
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[12px] font-semibold ${
+                          c.missingPct >= 25
+                            ? "bg-[#fde2e2] text-[#b91c1c]"
+                            : "bg-[#fef3c7] text-[#92400e]"
+                        }`}
+                      >
+                        {fmtNum(c.missingPct, 1)}%
+                      </span>
+                    ) : (
+                      <span className="text-[#a9a5b3]">0%</span>
+                    )}
                   </td>
-                  <td className="px-3 py-2 text-right tabular-nums">
-                    {fmtNum(c.mean, 2)}
-                  </td>
-                  <td className="px-3 py-2 text-right tabular-nums">
-                    {fmtNum(c.sd, 2)}
-                  </td>
-                  <td className="px-3 py-2 text-right tabular-nums">
-                    {fmtNum(c.median, 2)}
-                  </td>
-                  <td className="px-3 py-2 text-right tabular-nums">
-                    {fmtNum(c.min, 2)}
-                  </td>
-                  <td className="px-3 py-2 text-right tabular-nums">
-                    {fmtNum(c.max, 2)}
-                  </td>
+                  {c.min === 0 && c.max === 1 && c.histogram.filter((bin) => bin.count > 0).length <= 2 ? (
+                    <>
+                      <td className="px-3 py-2 text-right tabular-nums">
+                        <span className="rounded-full bg-[#f1ecf8] px-2 py-0.5 text-[12px] font-semibold text-[#4e2a84]">
+                          {fmtNum(c.mean * 100, 1)}% yes
+                        </span>
+                      </td>
+                      <td className="px-3 py-2 text-right text-[#a9a5b3]" colSpan={4}>
+                        yes / no variable
+                      </td>
+                    </>
+                  ) : (
+                    <>
+                      <td className="px-3 py-2 text-right font-semibold tabular-nums">
+                        {fmtNum(c.mean, 1)}
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums text-[#55525e]">
+                        {fmtNum(c.sd, 1)}
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums">
+                        {fmtNum(c.median, 1)}
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums text-[#55525e]">
+                        {fmtNum(c.min, 1)}
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums text-[#55525e]">
+                        {fmtNum(c.max, 1)}
+                      </td>
+                    </>
+                  )}
                 </tr>
               ))}
             </tbody>
