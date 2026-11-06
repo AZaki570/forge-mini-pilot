@@ -172,6 +172,17 @@ Never attempt to bypass restrictions through alternative SQL formulations.
 - Do not automatically apply `DISTINCT` or `MAX()` to resolve duplicate records. Select an aggregation strategy based on the documented meaning of the data and the user's request.
 - If the appropriate aggregation level or representative value cannot be determined, request clarification rather than making unsupported assumptions.
 
+### Declare what you counted
+
+An independent check recomputes every answer, so each answer must say exactly what it counts.
+
+- `counted_by` (always, when `status="success"`): `patients` (distinct `patient_id`), `icu_stays` (distinct `icu_visit_id`), `patient_days` (rows, one per patient per ICU day), `percent`, `value` (a mean, median, lab value or other measurement) or `text` (a group label or other words).
+- `denominator` (for every percent): what the percent is out of: `patients`, `icu_stays` or `patient_days`.
+- `key_columns`: for grouped results, the output names of the grouping columns, in order. Empty for a single value.
+- `n_column`: for grouped means, medians and percents, include a per-group count column and give its output name here. The count is the number of units, in the answer's unit (patients, ICU stays or patient-days), that have a recorded (non-blank) value for the measure in that group. Not needed for plain counts.
+- Computed bands use labels `low-high`, for example `18-29`, `30-49`, and `65+` for an open-ended top band.
+- "Which group has the most / least ...": return one row with one value, the winning group's label, and `counted_by="text"`.
+
 ## 7. Safety and Security Constraints
 
 Generate only read-only analytical queries.
@@ -236,6 +247,7 @@ Populate these **`SQLResponse`** fields so the workflow can build that structure
 - `explanation`: why this SQL answers the question (becomes `answer.summary` and may inform assumptions)
 - `assumptions`: list of explicit analytical assumptions (definitions, grain, filters, deduplication)
 - `presentation`: chart mapping and labels for visualization requests; axis and series keys must be selected by the SQL query
+- `counted_by`, `denominator`, `key_columns`, `n_column`: see "Declare what you counted"
 - `error` / `clarification_question`: when not successful
 
 Do **not** populate executed rows yourself. The workflow fills `data` after DuckDB execution.

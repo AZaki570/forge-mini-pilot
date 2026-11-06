@@ -5,6 +5,11 @@ from pydantic import BaseModel, Field
 
 # --- API / final user-facing result ---
 
+# What one answer counts. Patients, ICU stays and patient-days differ once a
+# patient has several stays or several days, so every answer must say which.
+CountedBy = Literal["patients", "icu_stays", "patient_days", "percent", "value", "text"]
+Denominator = Literal["patients", "icu_stays", "patient_days"]
+
 
 class ColumnDefinition(BaseModel):
     key: str
@@ -40,11 +45,26 @@ class Presentation(BaseModel):
     description: str | None = None
 
 
+class CrossCheck(BaseModel):
+    """Result of the independent second check. Separate from `verified`,
+    which only means the SQL passed the safety check and ran."""
+
+    status: Literal["agreed", "disagreed", "not_checked"]
+    reason: str | None = None
+    rounds: int = 0
+    interpretations: list[str] = Field(default_factory=list)
+
+
 class QueryMetadata(BaseModel):
     sql: str | None = None
     tables_used: list[str] = Field(default_factory=list)
     assumptions: list[str] = Field(default_factory=list)
     verified: bool = False
+    counted_by: CountedBy | None = None
+    denominator: Denominator | None = None
+    key_columns: list[str] = Field(default_factory=list)
+    n_column: str | None = None
+    cross_check: CrossCheck | None = None
 
 
 class FinalResult(BaseModel):
@@ -80,6 +100,22 @@ class SQLResponse(BaseModel):
     assumptions: list[str] = Field(
         default_factory=list,
         description="Explicit analytical assumptions (definitions, grain, filters).",
+    )
+    counted_by: CountedBy | None = Field(
+        default=None,
+        description="What the answer counts: patients, icu_stays, patient_days, percent, value or text.",
+    )
+    denominator: Denominator | None = Field(
+        default=None,
+        description="For a percent: what it is a percent of.",
+    )
+    key_columns: list[str] = Field(
+        default_factory=list,
+        description="Output names of the grouping columns, in order.",
+    )
+    n_column: str | None = Field(
+        default=None,
+        description="Output name of the per-group count column for grouped means, medians or percents.",
     )
     presentation: Presentation | None = Field(
         default=None,
