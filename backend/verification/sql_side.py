@@ -1,0 +1,80 @@
+"""Turns the SQL agent's FinalResult into a forge Attempt the referee can compare."""
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Any, Iterable, Literal
+
+import sqlglot
+from sqlglot import exp
+
+from forge.contracts import AgentReply, Attempt, RunResult, Scalar, Table
+from forge.sandbox import MAX_TABLE_ROWS
+from sql_agent.state import FinalResult
+
+# The SQL agent says patient_days; forge says days (patient-days).
+_UNIT = {"patient_days": "days"}
+
+
+def _cell(value: Any) -> Scalar | None:
+    """Match what the pandas sandbox produces for the same value."""
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, date):
+        return f"{value.isoformat()}T00:00:00"  # pandas Timestamps print midnight
+    return value
+
+
+def sql_columns(sql: str, known: Iterable[str]) -> list[str]:
+    """Dataset columns the SQL refers to. Aliases and table names are not dataset columns."""
+    known = set(known)
+    try:
+        tree = sqlglot.parse_one(sql, read="duckdb")
+    except sqlglot.errors.SqlglotError:
+        return []
+    return sorted({column.name for column in tree.find_all(exp.Column) if column.name in known})
+
+
+def _value_columns(final: FinalResult) -> list[str]:
+    keys = set(final.metadata.key_columns if final.metadata else [])
+    return [column.key for column in final.data.columns if column.key not in keys]
+
+
+def shape_of(final: FinalResult) -> Literal["scalar", "table"]:
+    if final.data is None or (len(final.data.rows) == 1 and len(_value_columns(final)) == 1):
+        return "scalar"
+    return "table"
+
+
+def _failed(reply: AgentReply, error: str, columns: list[str]) -> Attempt:
+    return Attempt(agent="writer", reply=reply, run=RunResult(ok=False, error=error), columns_in_code=columns)
+
+
+def final_to_attempt(final: FinalResult, known_columns: Iterable[str]) -> Attempt:
+    meta = final.metadata
+    sql = (meta.sql if meta else None) or ""
+    columns = sql_columns(sql, known_columns) if sql else []
+    counted_by = meta.counted_by if meta else None
+    reply = AgentReply(
+        code=sql,
+        unit=_UNIT.get(counted_by, counted_by) if counted_by else "value",
+        denominator=_UNIT.get(meta.denominator, meta.denominator) if meta and meta.denominator else None,
+        key_columns=list(meta.key_columns) if meta else [],
+        n_column=meta.n_column if meta else None,
+        assumptions=list(meta.assumptions) if meta else [],
+    )
+    if final.status != "success" or final.data is None:
+        return _failed(reply, "SQL agent did not return an answer", columns)
+    if not counted_by:
+        return _failed(reply, "SQL agent did not say what it counted", columns)
+    if final.data.truncated or len(final.data.rows) > MAX_TABLE_ROWS:
+        return _failed(reply, f"answer table has more than {MAX_TABLE_ROWS} rows, too large to check", columns)
+    if not final.data.rows:
+        return _failed(reply, "answer table has no rows", columns)
+
+    rows = [{name: _cell(value) for name, value in row.items()} for row in final.data.rows]
+    if shape_of(final) == "scalar":
+        answer = rows[0][_value_columns(final)[0]]
+    else:
+        answer = Table(columns=[column.key for column in final.data.columns], rows=rows)
+    return Attempt(agent="writer", reply=reply, run=RunResult(ok=True, answer=answer), columns_in_code=columns)
