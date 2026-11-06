@@ -24,3 +24,7 @@ def test_dataset_facts(df, columns):
     assert facts["n_patients"] == 100
     assert facts["ranges"]["age_years"] == (18.0, 95.0)
     assert facts["id_columns"] == {"patient_id", "icu_visit_id"}
+
+
+def test_dataset_facts_counts_stays(df, columns):
+    assert dataset_facts(df, columns)["n_stays"] == 100

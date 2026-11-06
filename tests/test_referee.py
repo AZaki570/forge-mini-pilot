@@ -5,12 +5,13 @@ from forge.contracts import AgentReply, Attempt, RunResult
 from forge.referee import referee
 
 
-def make_attempt(agent, answer, unit, columns, ok=True, ambiguous=False, interpretations=()):
+def make_attempt(agent, answer, unit, columns, ok=True, ambiguous=False, interpretations=(), denominator=None):
     return Attempt(
         agent=agent,
         reply=AgentReply(
             code="answer = ...",
             unit=unit,
+            denominator=denominator,
             question_is_ambiguous=ambiguous,
             interpretations=list(interpretations),
         ),
@@ -125,3 +126,43 @@ def test_id_column_difference_is_ignored(facts):
     writer = make_attempt("writer", 40, "patients", {"mechanical_ventilation", "patient_id"})
     checker = make_attempt("checker", 40, "patients", {"mechanical_ventilation", "icu_visit_id"})
     assert referee(writer, checker, facts).status == "pass"
+
+
+def test_percent_denominator_mismatch_is_retry(facts):
+    cols = {"in_hospital_death", "patient_id"}
+    writer = make_attempt("writer", 9.0, "percent", cols, denominator="patients")
+    checker = make_attempt("checker", 9.0, "percent", cols, denominator="days")
+    verdict = referee(writer, checker, facts)
+    assert verdict.status == "retry"
+    assert verdict.category == "denominator"
+    assert "9.0" not in verdict.feedback
+
+
+def test_matching_denominators_pass(facts):
+    cols = {"in_hospital_death", "patient_id"}
+    writer = make_attempt("writer", 9.0, "percent", cols, denominator="patients")
+    checker = make_attempt("checker", 9.0, "percent", cols, denominator="patients")
+    assert referee(writer, checker, facts).status == "pass"
+
+
+def test_icu_stays_over_limit_fails_sanity(facts):
+    cols = {"icu_visit_id", "mechanical_ventilation"}
+    verdict = referee(make_attempt("writer", 101, "icu_stays", cols), make_attempt("checker", 101, "icu_stays", cols), facts)
+    assert verdict.category == "sanity"
+    assert verdict.reason.startswith("Sanity check failed")
+
+
+def test_icu_stays_within_limit_pass(facts):
+    cols = {"icu_visit_id", "mechanical_ventilation"}
+    assert referee(make_attempt("writer", 40, "icu_stays", cols), make_attempt("checker", 40, "icu_stays", cols), facts).status == "pass"
+
+
+def test_existing_verdicts_have_categories(facts):
+    assert referee(make_attempt("writer", 14, "patients", VENT), make_attempt("checker", 14, "days", VENT), facts).category == "unit"
+    assert referee(make_attempt("writer", 40, "patients", VENT), make_attempt("checker", 110, "patients", VENT), facts).category == "values"
+    assert referee(make_attempt("writer", None, "patients", VENT, ok=False), make_attempt("checker", 40, "patients", VENT), facts).category == "failed_run"
+    assert referee(make_attempt("writer", 40, "patients", VENT), make_attempt("checker", 40, "patients", VENT), facts).category == "ok"
+    ambiguous = make_attempt("checker", 40, "patients", VENT, ambiguous=True, interpretations=["a", "b"])
+    assert referee(make_attempt("writer", 40, "patients", VENT), ambiguous, facts).category == "ambiguous"
+    other_cols = make_attempt("checker", 40, "patients", {"vasopressor_use", "patient_id"})
+    assert referee(make_attempt("writer", 40, "patients", VENT), other_cols, facts).category == "columns"

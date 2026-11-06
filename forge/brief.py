@@ -37,6 +37,7 @@ def dataset_facts(df: pd.DataFrame, columns: dict[str, ColumnInfo]) -> dict:
     return {
         "n_rows": len(df),
         "n_patients": int(df["patient_id"].nunique()),
+        "n_stays": int(df["icu_visit_id"].nunique()),
         "ranges": {name: info.valid_range for name, info in columns.items() if info.valid_range},
         "all_columns": list(df.columns),
         "id_columns": ID_COLUMNS,

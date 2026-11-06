@@ -11,7 +11,7 @@ from forge.contracts import Attempt, Scalar, Verdict
 REL_TOL = 1e-3
 ABS_TOL = 0.051  # allows rounding to 1 decimal place
 ABS_TOL_SHARE = 0.05  # but never more than 5% of the answer, so small values must really agree
-COUNT_UNITS = {"patients", "days"}
+COUNT_UNITS = {"patients", "icu_stays", "days"}
 
 # Sandbox and pipeline messages that are written by our code, not copied from the data.
 SAFE_ERROR_PREFIXES = ("Unsafe code", "answer is", "answer must be", "code timed out",
@@ -52,6 +52,8 @@ def _sanity_problem(attempt: Attempt, facts: dict) -> str | None:
         return f"column {', '.join(blank)} has no recorded values"
     if unit == "patients" and not _is_count(answer, facts["n_patients"]):
         return f"a patient count must be a whole number from 0 to {facts['n_patients']}"
+    if unit == "icu_stays" and not _is_count(answer, facts["n_stays"]):
+        return f"an ICU stay count must be a whole number from 0 to {facts['n_stays']}"
     if unit == "days" and not _is_count(answer, facts["n_rows"]):
         return f"a day count must be a whole number from 0 to {facts['n_rows']}"
     if unit == "percent" and not (_is_number(answer) and 0 <= answer <= 100):
@@ -73,22 +75,29 @@ def _sanity_problem(attempt: Attempt, facts: dict) -> str | None:
 def referee(writer: Attempt, checker: Attempt, facts: dict) -> Verdict:
     for attempt in (writer, checker):
         if not attempt.run.ok:
-            return Verdict(status="retry", reason=f"The {attempt.agent}'s code failed: {attempt.run.error}",
+            return Verdict(status="retry", category="failed_run", reason=f"The {attempt.agent}'s code failed: {attempt.run.error}",
                            feedback=f"The {attempt.agent}'s code failed: {_safe_error(attempt.run.error)}")
 
     if writer.reply.question_is_ambiguous or checker.reply.question_is_ambiguous:
         meanings = list(dict.fromkeys(writer.reply.interpretations + checker.reply.interpretations))
-        return Verdict(status="unclear", reason="The question can mean more than one thing.",
+        return Verdict(status="unclear", category="ambiguous", reason="The question can mean more than one thing.",
                        interpretations=meanings)
 
     if writer.reply.unit != checker.reply.unit:
-        return Verdict(status="retry", reason=f"The checks counted different things: the writer's unit is "
+        return Verdict(status="retry", category="unit", reason=f"The checks counted different things: the writer's unit is "
                                               f"{writer.reply.unit} and the checker's unit is {checker.reply.unit}.",
                        feedback="The two independent checks disagreed about the unit of the answer. Re-read the "
                                 "question and the COUNTING RULES: is it counting patients, days, or something else?")
 
+    if writer.reply.unit == "percent" and writer.reply.denominator != checker.reply.denominator:
+        return Verdict(status="retry", category="denominator",
+                       reason=f"The percentages are out of different things: the writer's is out of "
+                              f"{writer.reply.denominator} and the checker's is out of {checker.reply.denominator}.",
+                       feedback="The two independent checks used different denominators for the percentage. "
+                                "Re-read the question: is it a percent of patients, ICU stays or days?")
+
     if not _answers_agree(writer.run.answer, checker.run.answer, writer.reply.unit):
-        return Verdict(status="retry", reason=f"The answers differ: writer got {writer.run.answer}, "
+        return Verdict(status="retry", category="values", reason=f"The answers differ: writer got {writer.run.answer}, "
                                               f"checker got {checker.run.answer}.",
                        feedback="The two independent checks got different answers. Re-read the question and "
                                 "the COUNTING RULES, and check your filters and deduplication.")
@@ -100,11 +109,11 @@ def referee(writer: Attempt, checker: Attempt, facts: dict) -> Verdict:
         only_checker = ", ".join(sorted(checker_columns - writer_columns)) or "none"
         message = (f"The checks used different columns: only the writer used "
                    f"{only_writer}; only the checker used {only_checker}.")
-        return Verdict(status="retry", reason=message, feedback=message)
+        return Verdict(status="retry", category="columns", reason=message, feedback=message)
 
     problem = _sanity_problem(writer, facts)
     if problem:
-        return Verdict(status="retry", reason=f"Sanity check failed: {problem} (got {writer.run.answer}).",
+        return Verdict(status="retry", category="sanity", reason=f"Sanity check failed: {problem} (got {writer.run.answer}).",
                        feedback=f"Sanity check failed: {problem}.")
 
     return Verdict(status="pass", reason="Both checks agree.", answer=writer.run.answer)
