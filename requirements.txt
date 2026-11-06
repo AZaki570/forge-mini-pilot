@@ -2,3 +2,7 @@ pandas
 python-dotenv
 openai
 anthropic
+duckdb
+sqlglot
+pydantic>=2
+langchain-core

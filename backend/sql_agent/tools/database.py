@@ -1,8 +1,12 @@
+import os
 from functools import lru_cache
+from pathlib import Path
+
 import pandas as pd
 
-DB_PATH = "/Users/vincent/Forge Project/icu_synthetic_patient_days.csv"
-DATA_DESCRIPTION_PATH = "/Users/vincent/Forge Project/data_dictionary.csv"
+DATA_DIR = Path(__file__).resolve().parents[3] / "data"
+DB_PATH = os.getenv("DATA_PATH", str(DATA_DIR / "icu_synthetic_patient_days.csv"))
+DATA_DESCRIPTION_PATH = os.getenv("DICTIONARY_PATH", str(DATA_DIR / "data_dictionary.csv"))
 TABLE_NAME = "patients"
 
 
