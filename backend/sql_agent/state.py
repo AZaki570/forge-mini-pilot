@@ -29,9 +29,15 @@ class Answer(BaseModel):
 
 
 class Presentation(BaseModel):
-    type: Literal["metric", "table", "bar", "line", "pie", "text"]
+    type: Literal["metric", "table", "bar", "line", "pie", "scatter", "text"]
     x_axis: str | None = None
     y_axis: str | None = None
+    color_series: str | None = None
+    x_label: str | None = None
+    y_label: str | None = None
+    color_label: str | None = None
+    title: str | None = None
+    description: str | None = None
 
 
 class QueryMetadata(BaseModel):
@@ -44,6 +50,7 @@ class QueryMetadata(BaseModel):
 class FinalResult(BaseModel):
     status: Literal["success", "error", "clarification_required"]
     question: str
+    task_type: Literal["sql_only", "visualization_only", "both"] | None = None
     answer: Answer | None = None
     data: QueryData | None = None
     presentation: Presentation | None = None
@@ -74,6 +81,14 @@ class SQLResponse(BaseModel):
         default_factory=list,
         description="Explicit analytical assumptions (definitions, grain, filters).",
     )
+    presentation: Presentation | None = Field(
+        default=None,
+        description="Chart data mapping and display metadata for visualization requests.",
+    )
+
+
+class TaskClassification(BaseModel):
+    task_type: Literal["sql_only", "visualization_only", "both"]
 
 
 class SQLAgentOutput(BaseModel):
@@ -84,6 +99,9 @@ class SQLAgentOutput(BaseModel):
 
 class SQLAgentState(TypedDict, total=False):
     question: str
+    task_type: Literal["sql_only", "visualization_only", "both"]
+    dataset: Any
+    data_dictionary: Any
     sql: str | None
     generation_response: dict[str, Any] | None
     validation: dict[str, Any] | None

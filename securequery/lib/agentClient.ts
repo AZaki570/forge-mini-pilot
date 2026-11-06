@@ -1,4 +1,4 @@
-import type { AnalysisResult, ChartKind } from "./types";
+import type { AnalysisResult, ChartKind, PrepIssue } from "./types";
 
 /** JSON shape returned by FastAPI `SQLAgentOutput`. */
 export interface FinalResultPayload {
@@ -25,6 +25,7 @@ export interface FinalResultPayload {
     color_series?: string | null;
     x_label?: string | null;
     y_label?: string | null;
+    color_label?: string | null;
     title?: string | null;
     description?: string | null;
   } | null;
@@ -39,6 +40,50 @@ export interface FinalResultPayload {
   clarification_question?: string | null;
 }
 
+export type ModelProvider = "azure" | "llama_cpp";
+
+export interface ModelSelection {
+  provider: ModelProvider;
+  label: string;
+  configured: boolean;
+  missing: string[];
+}
+
+export interface ModelConnectionStatus {
+  provider: ModelProvider | "unknown";
+  label?: string;
+  status: "connected" | "not_configured" | "failed" | "unavailable";
+  message: string;
+  missing: string[];
+}
+
+export async function getModelSelection(): Promise<ModelSelection> {
+  const response = await fetch("/api/agent/model", { cache: "no-store" });
+  if (!response.ok) throw new Error("Could not read the selected model");
+  return (await response.json()) as ModelSelection;
+}
+
+export async function selectModelProvider(
+  provider: ModelProvider,
+): Promise<ModelSelection> {
+  const response = await fetch("/api/agent/model", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ provider }),
+    cache: "no-store",
+  });
+  if (!response.ok) throw new Error("Could not switch model providers");
+  return (await response.json()) as ModelSelection;
+}
+
+export async function testModelConnection(): Promise<ModelConnectionStatus> {
+  const response = await fetch("/api/agent/model/test", {
+    method: "POST",
+    cache: "no-store",
+  });
+  return (await response.json()) as ModelConnectionStatus;
+}
+
 export interface AgentQueryResponse {
   result: FinalResultPayload;
 }
@@ -47,6 +92,7 @@ function presentationToChart(presentation?: FinalResultPayload["presentation"]):
   const t = presentation?.type;
   if (t === "line") return "LINE";
   if (t === "pie") return "PIE";
+  if (t === "scatter") return "SCATTER";
   if (t === "bar") return "BAR";
   return "BAR";
 }
@@ -139,9 +185,17 @@ export function mapAgentResultToAnalysis(
     },
   ];
 
-  const chartKind = presentationToChart(presentation ?? undefined);
-  const hasChart = payload.status === "success" && Boolean(presentation) && chartData.length > 0;
-  const taskType = payload.task_type ?? (presentation ? "visualization_only" : "sql_only");
+  const requestedChart = presentationToChart(presentation ?? undefined);
+  const chartKind =
+    requestedChart === "PIE" && presentation?.color_series
+      ? "BAR"
+      : requestedChart;
+  const isChartPresentation = ["bar", "line", "pie", "scatter"].includes(
+    presentation?.type ?? "",
+  );
+  const hasChart =
+    payload.status === "success" && isChartPresentation && chartData.length > 0;
+  const taskType = payload.task_type ?? (isChartPresentation ? "visualization_only" : "sql_only");
 
   return {
     id,
@@ -150,7 +204,11 @@ export function mapAgentResultToAnalysis(
     interpretation,
     kpis,
     chartKind,
-    compatibleCharts: hasChart ? ["BAR", "LINE", "PIE", "SCATTER"] : [],
+    compatibleCharts: hasChart
+      ? presentation?.color_series
+        ? ["BAR", "LINE", "SCATTER"]
+        : ["BAR", "LINE", "PIE", "SCATTER"]
+      : [],
     chartXKey: xKey,
     chartYKey: yKey,
     chartSeriesKey: presentation?.color_series ?? undefined,
@@ -167,7 +225,7 @@ export function mapAgentResultToAnalysis(
       .map((sql, index) => `${index === 0 ? "-- Answer query" : "-- Chart data query"}\n${sql}`)
       .join("\n\n") || "-- no sql returned",
     methodology: {
-      testName: "Forge SQL agent (LangGraph)",
+      testName: "SQL agent (LangGraph)",
       testStatistic: meta?.verified ? "executed" : "—",
       degreesOfFreedom: "—",
       variableRoles: meta?.assumptions?.join("; ") || "See agent assumptions",
@@ -180,6 +238,9 @@ export interface AgentMountResponse {
   table_name: string;
   row_count: number;
   column_count: number;
+  confirmation_required?: boolean;
+  issues?: PrepIssue[];
+  applied_issue_ids?: string[];
 }
 
 export async function mountAgentDataset(
@@ -189,6 +250,8 @@ export async function mountAgentDataset(
     dictionaryFileName: string;
     cohortCsv: string;
     dictionaryCsv: string;
+    confirmIssues?: boolean;
+    acceptedIssueIds?: string[];
   },
 ): Promise<AgentMountResponse> {
   const res = await fetch("/api/agent/datasets/mount", {
@@ -200,7 +263,8 @@ export async function mountAgentDataset(
       dictionary_file_name: input.dictionaryFileName,
       cohort_csv: input.cohortCsv,
       dictionary_csv: input.dictionaryCsv,
-      sql_table_name: "cohort",
+      confirm_issues: input.confirmIssues ?? false,
+      accepted_issue_ids: input.acceptedIssueIds ?? [],
     }),
   });
   const body = (await res.json()) as AgentMountResponse & { detail?: string };

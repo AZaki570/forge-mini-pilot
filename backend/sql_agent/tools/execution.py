@@ -115,7 +115,9 @@ def _execute_query(sql: str, max_rows: int) -> dict:
         return {
             "status": "error",
             "stage": "execution",
-            "error": str(exc),
+            # Database exception text can quote a value from an uploaded row.
+            # Keep retry feedback useful without sending that value to the model.
+            "error": f"Query execution failed ({type(exc).__name__}).",
         }
 
 

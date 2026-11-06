@@ -16,7 +16,7 @@ import {
   validateDictionaryAgainstColumns,
 } from "@/lib/dataDictionary";
 import { syncDatasetToSqlAgent } from "@/lib/datasetAgentSync";
-import type { AnalysisResult, Dataset, NavView } from "@/lib/types";
+import type { AnalysisResult, Dataset, NavView, PrepIssue } from "@/lib/types";
 import { querySqlAgentStream } from "@/lib/agentClient";
 import { runDeterministicQuery } from "@/lib/queryEngine";
 
@@ -55,6 +55,82 @@ function saveSession(datasets: Dataset[], activeId: string | null) {
   sessionStorage.setItem(SESSION_KEY, JSON.stringify(payload));
 }
 
+function applyConfirmedIssues(
+  dataset: Dataset,
+  issues: PrepIssue[],
+  acceptedIssueIds: string[],
+): Dataset {
+  const accepted = new Set(acceptedIssueIds);
+  if (accepted.size === 0) return dataset;
+  const rows = dataset.rows.map((row) => {
+    const updated = { ...row };
+    for (const issue of issues) {
+      if (!accepted.has(issue.id) || !(issue.column in updated)) continue;
+      const value = updated[issue.column];
+      if (issue.action === "rename") {
+        if (String(value) === String(issue.detail.from)) {
+          updated[issue.column] = String(issue.detail.to ?? "");
+        }
+        continue;
+      }
+
+      const listedValues = Array.isArray(issue.detail.values) ? issue.detail.values : [];
+      const isListed = listedValues.some(
+        (candidate) => candidate === value || String(candidate) === String(value),
+      );
+      const outside = Array.isArray(issue.detail.outside) ? issue.detail.outside : null;
+      if (isListed) {
+        updated[issue.column] = "";
+      } else if (outside && value !== "") {
+        const numeric = Number(value);
+        const [low, high] = outside.map(Number);
+        const sentinels = Array.isArray(issue.detail.sentinels)
+          ? issue.detail.sentinels.map(Number)
+          : [];
+        if (
+          Number.isFinite(numeric) &&
+          !sentinels.includes(numeric) &&
+          (numeric < low! || numeric > high!)
+        ) {
+          updated[issue.column] = "";
+        }
+      }
+    }
+    return updated;
+  });
+  return { ...dataset, rows };
+}
+
+function dataReviewRequiredResult(question: string): AnalysisResult {
+  return {
+    id: `review-${Date.now()}`,
+    question,
+    headline: "Review data checks before querying",
+    interpretation:
+      "This dataset has suggested fixes that need your review. Re-import it to review the checks; no SQL query was run.",
+    kpis: [
+      { label: "Status", value: "not run", sub: "data review required" },
+      { label: "Rows", value: "—" },
+      { label: "Tables", value: "—" },
+      { label: "Answer", value: "—" },
+    ],
+    chartKind: "BAR",
+    compatibleCharts: [],
+    chartData: [],
+    chartXKey: "x",
+    chartYKey: "y",
+    tableColumns: [],
+    tableRows: [],
+    sql: "-- query not run",
+    methodology: {
+      testName: "Data review required",
+      testStatistic: "—",
+      degreesOfFreedom: "—",
+      variableRoles: "Resolve the flagged data checks before analysis.",
+    },
+  };
+}
+
 interface DatasetContextValue {
   datasets: Dataset[];
   activeId: string | null;
@@ -66,7 +142,15 @@ interface DatasetContextValue {
     cohortFileName: string;
     dictionaryText: string;
     dictionaryFileName: string;
-  }) => { warnings: string[] };
+    datasetId?: string;
+    confirmIssues?: boolean;
+    acceptedIssueIds?: string[];
+  }) => Promise<{
+    warnings: string[];
+    datasetId: string;
+    confirmationRequired: boolean;
+    issues: PrepIssue[];
+  }>;
   nav: NavView;
   setNav: (v: NavView) => void;
   search: string;
@@ -119,8 +203,10 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
 
     let cancelled = false;
     void syncDatasetToSqlAgent(activeDataset)
-      .then(() => {
-        if (!cancelled) lastSyncedId.current = activeDataset.id;
+      .then((response) => {
+        if (!cancelled && !response.confirmation_required) {
+          lastSyncedId.current = activeDataset.id;
+        }
       })
       .catch((err) => {
         console.warn("SQL agent dataset sync failed:", err);
@@ -143,13 +229,17 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const importDatasetPair = useCallback(
-    (input: {
+    async (input: {
       cohortText: string;
       cohortFileName: string;
       dictionaryText: string;
       dictionaryFileName: string;
+      datasetId?: string;
+      confirmIssues?: boolean;
+      acceptedIssueIds?: string[];
     }) => {
       const parsed = parseCsvText(input.cohortText, input.cohortFileName);
+      const datasetId = input.datasetId ?? parsed.id;
       const dictionary = parseDataDictionaryCsv(input.dictionaryText);
       const { missingInDictionary, extraInDictionary } =
         validateDictionaryAgainstColumns(
@@ -159,22 +249,18 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
 
       const dataset: Dataset = {
         ...parsed,
+        id: datasetId,
         dictionary,
         dictionaryFileName: input.dictionaryFileName,
         mountedAt: new Date().toISOString(),
       };
-      mountDataset(dataset);
-
-      void syncDatasetToSqlAgent(dataset, {
+      const response = await syncDatasetToSqlAgent(dataset, {
         cohortCsv: input.cohortText,
         dictionaryCsv: input.dictionaryText,
-      })
-        .then(() => {
-          lastSyncedId.current = dataset.id;
-        })
-        .catch((err) => {
-          console.warn("SQL agent dataset sync failed:", err);
-        });
+      }, {
+        confirmIssues: input.confirmIssues,
+        acceptedIssueIds: input.acceptedIssueIds,
+      });
 
       const warnings: string[] = [];
       if (missingInDictionary.length) {
@@ -187,7 +273,29 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
           `Dictionary has ${extraInDictionary.length} extra variable(s) not in cohort: ${extraInDictionary.join(", ")}`,
         );
       }
-      return { warnings };
+      if (response.confirmation_required) {
+        return {
+          warnings,
+          datasetId,
+          confirmationRequired: true,
+          issues: response.issues ?? [],
+        };
+      }
+
+      const confirmedDataset = applyConfirmedIssues(
+        dataset,
+        response.issues ?? [],
+        input.acceptedIssueIds ?? [],
+      );
+      const mountedDataset = { ...confirmedDataset, prepReviewed: true };
+      mountDataset(mountedDataset);
+      lastSyncedId.current = datasetId;
+      return {
+        warnings,
+        datasetId,
+        confirmationRequired: false,
+        issues: response.issues ?? [],
+      };
     },
     [mountDataset],
   );
@@ -201,20 +309,27 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
       setPendingQuestion(trimmed);
       try {
         if (lastSyncedId.current !== activeDataset.id) {
-          await syncDatasetToSqlAgent(activeDataset);
+          const response = await syncDatasetToSqlAgent(activeDataset);
+          if (response.confirmation_required) {
+            throw new Error("DATA_REVIEW_REQUIRED");
+          }
           lastSyncedId.current = activeDataset.id;
         }
         const result = await querySqlAgentStream(activeDataset.id, trimmed, () => {});
         setThread((prev) => [...prev, result]);
-      } catch {
-        const fallback = runDeterministicQuery(activeDataset, trimmed);
-        setThread((prev) => [
-          ...prev,
-          {
-            ...fallback,
-            interpretation: `${fallback.interpretation} (SQL agent unavailable — local deterministic parser used.)`,
-          },
-        ]);
+      } catch (err) {
+        if (err instanceof Error && err.message === "DATA_REVIEW_REQUIRED") {
+          setThread((prev) => [...prev, dataReviewRequiredResult(trimmed)]);
+        } else {
+          const fallback = runDeterministicQuery(activeDataset, trimmed);
+          setThread((prev) => [
+            ...prev,
+            {
+              ...fallback,
+              interpretation: `${fallback.interpretation} (SQL agent unavailable — local deterministic parser used.)`,
+            },
+          ]);
+        }
       } finally {
         setAgentBusy(false);
         setPendingQuestion(null);

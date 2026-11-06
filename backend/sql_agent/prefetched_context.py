@@ -1,13 +1,27 @@
 import json
 import re
-from functools import lru_cache
+from .tools.schema import get_data_dictionary, get_schema
 
-from .tools.schema import get_column_info, get_data_dictionary, get_schema
+MAX_RELEVANT_COLUMNS = 5
+STOP_WORDS = {
+    "a", "an", "and", "are", "as", "at", "by", "for", "from", "how",
+    "in", "is", "it", "many", "of", "on", "or", "the", "to", "was",
+    "were", "what", "which", "with", "patient", "patients", "cohort",
+    "dataset", "average", "avg", "mean", "count", "number", "total",
+    "highest", "lowest", "maximum", "minimum", "compare", "comparison",
+    "distribution", "plot", "chart", "graph", "trend", "show", "values",
+    "value", "rate", "percent", "percentage", "by", "per",
+}
 
-MAX_PROFILED_COLUMNS = 5
+
+def _tokens(text: str) -> set[str]:
+    return {
+        token
+        for token in re.findall(r"[a-z0-9]+", text.casefold())
+        if len(token) > 2 and token not in STOP_WORDS
+    }
 
 
-@lru_cache(maxsize=1)
 def _load_schema() -> dict:
     return get_schema.invoke({})
 
@@ -16,16 +30,18 @@ def _column_names(schema: dict) -> list[str]:
     return [column["name"] for column in schema.get("columns", [])]
 
 
-def columns_relevant_to_question(question: str, column_names: list[str]) -> list[str]:
-    """Heuristic: column name or spaced label appears in the question."""
+def columns_relevant_to_question(
+    question: str,
+    column_names: list[str],
+    dictionary_entries: list[dict] | None = None,
+) -> list[str]:
+    """Choose a small metadata set from exact names, aliases, and dictionary terms."""
 
-    q = question.lower()
+    q = re.sub(r"[_-]+", " ", question.casefold())
     matched: list[str] = []
     for name in column_names:
-        if name.lower() in q:
-            matched.append(name)
-            continue
-        if name.replace("_", " ").lower() in q:
+        normalized_name = re.sub(r"[_-]+", " ", name.casefold())
+        if re.search(rf"\b{re.escape(normalized_name)}\b", q):
             matched.append(name)
 
     # Common natural-language aliases for this dataset
@@ -46,45 +62,74 @@ def columns_relevant_to_question(question: str, column_names: list[str]) -> list
             if column not in matched:
                 matched.append(column)
 
-    return matched[:MAX_PROFILED_COLUMNS]
+    if dictionary_entries:
+        query_terms = _tokens(question)
+        scores: list[tuple[int, str]] = []
+        for entry in dictionary_entries:
+            name = str(entry.get("name", ""))
+            if name not in column_names or name in matched:
+                continue
+            name_terms = _tokens(name.replace("_", " "))
+            description_terms = _tokens(str(entry.get("description") or ""))
+            dictionary_terms = _tokens(
+                " ".join(
+                    str(entry.get(key) or "")
+                    for key in ("level", "type", "units_or_values")
+                )
+            )
+            score = (
+                3 * len(query_terms & name_terms)
+                + len(query_terms & description_terms)
+                + len(query_terms & dictionary_terms)
+            )
+            if score:
+                scores.append((score, name))
+        scores.sort(key=lambda item: (-item[0], item[1]))
+        for _, name in scores:
+            if name not in matched:
+                matched.append(name)
+
+    return matched[:MAX_RELEVANT_COLUMNS]
 
 
 def build_prefetched_context(question: str) -> str:
     """
-    Run schema/dictionary/profile lookups in Python and inject into the LLM turn.
+    Run schema and targeted dictionary lookups in Python and inject their results.
 
     Replaces LLM-initiated tool calls for metadata.
     """
 
     schema = _load_schema()
     names = _column_names(schema)
-    relevant = columns_relevant_to_question(question, names)
+    full_dictionary = get_data_dictionary.invoke({})
+    relevant = columns_relevant_to_question(
+        question,
+        names,
+        full_dictionary.get("columns", []),
+    )
 
     slim_schema = {
         "table_name": schema["table_name"],
-        "row_count": schema["row_count"],
-        "column_count": schema["column_count"],
         "columns": [
             {"name": column["name"], "type": column["type"]}
             for column in schema["columns"]
         ],
     }
 
-    if relevant:
-        dictionary = get_data_dictionary.invoke(
-            {"column_names": ",".join(relevant)}
-        )
-    else:
-        dictionary = get_data_dictionary.invoke({})
-
-    profiles: dict = {}
-    for column in relevant:
-        profiles[column] = get_column_info.invoke({"column_name": column})
+    relevant_set = set(relevant)
+    dictionary_columns = full_dictionary.get("columns", [])
+    relevant_entries = (
+        [entry for entry in dictionary_columns if entry.get("name") in relevant_set]
+        if relevant
+        else dictionary_columns
+    )
 
     payload = {
         "schema": slim_schema,
-        "data_dictionary": dictionary,
-        "column_profiles": profiles,
+        "data_dictionary": {
+            "table_name": full_dictionary["table_name"],
+            "columns": relevant_entries,
+        },
         "grain_note": (
             "Rows are typically patient-day observations; use patient_id for "
             "patient-level counts unless the question requires patient-day analysis."
@@ -100,8 +145,26 @@ def build_prefetched_context(question: str) -> str:
     )
 
 
-def build_generator_user_message(*, question: str, retry_body: str | None = None) -> str:
+def build_generator_user_message(
+    *,
+    question: str,
+    task_type: str = "sql_only",
+    retry_body: str | None = None,
+) -> str:
     context = build_prefetched_context(question)
+    task_instruction = {
+        "sql_only": "Return a correct SQL answer with its result data; do not request a chart.",
+        "visualization_only": (
+            "Prepare aggregated result rows and a chart specification. The application renders the chart."
+        ),
+        "both": (
+            "Prepare the SQL answer and aggregated chart-ready result rows plus a chart specification. "
+            "The application renders the chart."
+        ),
+    }.get(task_type, "Return a correct SQL answer with its result data.")
     if retry_body:
-        return f"{context}\n\n{retry_body}"
-    return f"{context}\n\nUser question:\n{question}"
+        return f"{context}\n\nTask type: {task_type}. {task_instruction}\n\n{retry_body}"
+    return (
+        f"{context}\n\nTask type: {task_type}. {task_instruction}\n\n"
+        f"User question:\n{question}"
+    )

@@ -60,6 +60,7 @@ def _build_answer_and_presentation(
     question: str,
     data: QueryData,
     generation: dict[str, Any],
+    task_type: str,
 ) -> tuple[Answer, Presentation]:
     title = generation.get("answer_title") or question
     summary = generation.get("explanation")
@@ -96,17 +97,83 @@ def _build_answer_and_presentation(
                 Presentation(type="metric"),
             )
 
-    x_axis = data.columns[0].key if data.columns else None
-    y_axis = (
-        data.columns[1].key
-        if len(data.columns) > 1 and data.columns[1].data_type == "number"
-        else None
-    )
-    presentation_type: Literal[
-        "metric", "table", "bar", "line", "pie", "text"
-    ] = "table"
-    if y_axis and data.row_count > 1:
-        presentation_type = "bar"
+    presentation = None
+    if (
+        task_type in {"visualization_only", "both"}
+        and data.row_count > 1
+        and not data.truncated
+    ):
+        candidate = generation.get("presentation") or {}
+        if hasattr(candidate, "model_dump"):
+            candidate = candidate.model_dump()
+        keys = {column.key for column in data.columns}
+        numeric_keys = {column.key for column in data.columns if column.data_type == "number"}
+        x_axis = candidate.get("x_axis") if isinstance(candidate, dict) else None
+        y_axis = candidate.get("y_axis") if isinstance(candidate, dict) else None
+        color_series = candidate.get("color_series") if isinstance(candidate, dict) else None
+        if x_axis not in keys:
+            x_axis = next((column.key for column in data.columns if column.key not in numeric_keys), None)
+        if y_axis not in numeric_keys:
+            y_axis = next((column.key for column in data.columns if column.key != x_axis and column.key in numeric_keys), None)
+        if x_axis is None and len(data.columns) > 1:
+            x_axis = next((column.key for column in data.columns if column.key != y_axis), None)
+        chart_type = candidate.get("type") if isinstance(candidate, dict) else None
+        if chart_type not in {"bar", "line", "pie", "scatter"}:
+            chart_type = "bar"
+        if color_series not in keys or color_series in {x_axis, y_axis}:
+            color_series = (
+                next(
+                    (column.key for column in data.columns if column.key not in {x_axis, y_axis}),
+                    None,
+                )
+                if len(data.columns) == 3
+                else None
+            )
+        if chart_type == "pie" and color_series:
+            # ECharts pie charts do not encode the extra series dimension. A
+            # grouped bar chart preserves it instead of silently dropping it.
+            chart_type = "bar"
+        chart_dimensions = [x_axis]
+        if color_series and chart_type != "scatter":
+            chart_dimensions.append(color_series)
+        if chart_type != "scatter" and x_axis and y_axis:
+            category_keys = [
+                tuple(repr(row.get(key)) for key in chart_dimensions)
+                for row in data.rows
+            ]
+            # The chart renderer maps one row to each category/series pair.
+            # Fall back to the table if the SQL result has ambiguous duplicates.
+            if len(category_keys) != len(set(category_keys)):
+                chart_type = "table"
+        if x_axis and y_axis:
+            if chart_type == "table":
+                presentation = Presentation(
+                    type="table",
+                    x_axis=x_axis,
+                    y_axis=y_axis,
+                )
+            else:
+                presentation = Presentation(
+                    type=chart_type,
+                    x_axis=x_axis,
+                    y_axis=y_axis,
+                    color_series=color_series,
+                    x_label=(candidate.get("x_label") if isinstance(candidate, dict) else None),
+                    y_label=(candidate.get("y_label") if isinstance(candidate, dict) else None),
+                    color_label=(candidate.get("color_label") if isinstance(candidate, dict) else None),
+                    title=(candidate.get("title") if isinstance(candidate, dict) else None) or title,
+                    description=(candidate.get("description") if isinstance(candidate, dict) else None),
+                )
+
+    if presentation is None:
+        presentation = Presentation(
+            type="table",
+            x_axis=data.columns[0].key if data.columns else None,
+            y_axis=next(
+                (column.key for column in data.columns[1:] if column.data_type == "number"),
+                None,
+            ),
+        )
 
     return (
         Answer(
@@ -114,7 +181,7 @@ def _build_answer_and_presentation(
             title=title,
             summary=summary,
         ),
-        Presentation(type=presentation_type, x_axis=x_axis, y_axis=y_axis),
+        presentation,
     )
 
 
@@ -133,17 +200,20 @@ def build_success_final_result(
     tables_used: list[str],
     execution: dict[str, Any],
     generation: dict[str, Any],
+    task_type: str = "sql_only",
 ) -> FinalResult:
     data = _execution_to_query_data(execution)
     answer, presentation = _build_answer_and_presentation(
         question=question,
         data=data,
         generation=generation,
+        task_type=task_type,
     )
 
     return FinalResult(
         status="success",
         question=question,
+        task_type=task_type,
         answer=answer,
         data=data,
         presentation=presentation,
@@ -162,11 +232,13 @@ def build_error_final_result(
     error: str,
     sql: str | None = None,
     generation: dict[str, Any] | None = None,
+    task_type: str = "sql_only",
 ) -> FinalResult:
     generation = generation or {}
     return FinalResult(
         status="error",
         question=question,
+        task_type=task_type,
         error=error,
         metadata=QueryMetadata(
             sql=sql,
@@ -182,10 +254,12 @@ def build_clarification_final_result(
     question: str,
     clarification_question: str,
     generation: dict[str, Any],
+    task_type: str = "sql_only",
 ) -> FinalResult:
     return FinalResult(
         status="clarification_required",
         question=question,
+        task_type=task_type,
         clarification_question=clarification_question,
         metadata=QueryMetadata(
             sql=generation.get("sql"),

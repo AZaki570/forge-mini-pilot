@@ -30,6 +30,17 @@ def test_get_data_dictionary_returns_documented_columns():
     assert all(entry["description"] for entry in dictionary["columns"])
 
 
+def test_get_data_dictionary_scopes_filtered_metadata_to_requested_columns():
+    dictionary = get_data_dictionary.invoke({"column_names": "sex,age_years"})
+
+    entries = {entry["name"]: entry for entry in dictionary["columns"]}
+    assert set(entries) == {"sex", "age_years"}
+    assert entries["sex"]["units_or_values"] == "Female; Male"
+    assert entries["age_years"]["type"] == "integer"
+    assert "patient_id" not in dictionary["undocumented_columns"]
+    assert "patient_id" not in dictionary["unknown_dictionary_columns"]
+
+
 def test_get_column_info_profiles_identifier_without_raw_values():
     profile = get_column_info.invoke({"column_name": "patient_id"})
 
@@ -42,6 +53,13 @@ def test_get_column_info_unknown_column_returns_error():
     profile = get_column_info.invoke({"column_name": "not_a_real_column"})
 
     assert "error" in profile
+
+
+def test_get_column_info_does_not_return_raw_category_values():
+    profile = get_column_info.invoke({"column_name": "sex"})
+
+    assert "value_counts" not in profile
+    assert "top_values" not in profile
 
 
 def test_check_sql_tool_delegates_to_validator():

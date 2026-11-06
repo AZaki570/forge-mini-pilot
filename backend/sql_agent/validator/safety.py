@@ -155,6 +155,11 @@ def validate_safety(sql: str) -> dict:
             if isinstance(node, exp.Anonymous):
                 function_name = node.name.upper()
 
+                # CASE ... WHEN ... END parses as Anonymous(CASE) in
+                # some dialects; it is not a scalar function call.
+                if function_name == "CASE":
+                    continue
+
                 if function_name not in ALLOWED_FUNCTIONS:
                     return {
                         "valid": False,
@@ -167,6 +172,11 @@ def validate_safety(sql: str) -> dict:
             # Dedicated function expressions also need
             # an allowlist. This includes built-in
             # aggregates and scalar functions.
+            elif isinstance(node, exp.Case):
+                # Standard CASE expression; inner branches are checked
+                # when walked as separate nodes.
+                continue
+
             elif isinstance(node, exp.Func):
                 function_name = node.sql_name().upper()
 

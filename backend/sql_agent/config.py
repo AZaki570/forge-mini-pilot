@@ -7,12 +7,8 @@ AGENT_LOG_PATH = Path(__file__).parent / "agent.log"
 
 MAX_GENERATION_ATTEMPTS = 3
 
-# SQL generator token / tool budgets (per workflow generation attempt)
-GENERATOR_TOOL_CALL_LIMIT = 6
+# Structured output may need one correction call for malformed model output.
 GENERATOR_MODEL_CALL_LIMIT = 6
-GENERATOR_MAX_GET_SCHEMA_CALLS = 1
-GENERATOR_MAX_GET_DICTIONARY_CALLS = 1
-GENERATOR_MAX_GET_COLUMN_INFO_CALLS = 3
 
 GEMINI_MODEL = "gemini-3.5-flash-lite"
 GEMINI_API_KEY_ENV = "GEMINI_API"

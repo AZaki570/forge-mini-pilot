@@ -7,6 +7,7 @@ export type NavView =
   | "dictionary";
 
 export type ChartKind = "BAR" | "LINE" | "PIE" | "SCATTER";
+export type ChartEngine = "echarts" | "plotly";
 
 export interface ColumnMeta {
   name: string;
@@ -29,6 +30,16 @@ export interface Dataset {
   columns: ColumnMeta[];
   /** When this cohort was mounted in the current browser session. */
   mountedAt: string;
+  /** Whether the user reviewed any suggested data fixes for this cohort. */
+  prepReviewed?: boolean;
+}
+
+export interface PrepIssue {
+  id: string;
+  column: string;
+  question: string;
+  action: "set_missing" | "rename";
+  detail: Record<string, unknown>;
 }
 
 export interface KpiCell {

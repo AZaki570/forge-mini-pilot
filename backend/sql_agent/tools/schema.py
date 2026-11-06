@@ -1,7 +1,5 @@
-
 import duckdb
 import pandas as pd
-from functools import lru_cache
 from langchain_core.tools import tool
 
 from .database import (
@@ -70,19 +68,18 @@ def get_data_dictionary(column_names: str | None = None) -> dict:
 
     valid_columns = set(data.columns)
 
-    entries = [
-        {
-            "name": str(row.variable),
-            "description": (
-                str(row.description)
-                if pd.notna(row.description)
-                else None
-            ),
-        }
-        for row in data_dictionary.itertuples(index=False)
-        if str(row.variable) in valid_columns
-    ]
+    entries = []
+    for row in data_dictionary.to_dict(orient="records"):
+        name = str(row.get("variable", ""))
+        if name not in valid_columns:
+            continue
+        entry = {"name": name}
+        for key in ("level", "type", "units_or_values", "description"):
+            value = row.get(key)
+            entry[key] = str(value) if pd.notna(value) else None
+        entries.append(entry)
 
+    wanted: set[str] | None = None
     if column_names:
         wanted = {
             name.strip()
@@ -99,26 +96,25 @@ def get_data_dictionary(column_names: str | None = None) -> dict:
         data_dictionary["variable"].dropna().astype(str)
     )
 
-    return {
+    result = {
         "table_name": TABLE_NAME,
         "columns": entries,
-        "undocumented_columns": sorted(
-            valid_columns - documented_columns
-        ),
-        "unknown_dictionary_columns": sorted(
-            dictionary_columns - valid_columns
-        ),
     }
+    if wanted is not None:
+        result["undocumented_columns"] = sorted(
+            wanted & (valid_columns - documented_columns)
+        )
+        result["unknown_dictionary_columns"] = sorted(
+            wanted & (dictionary_columns - valid_columns)
+        )
+    else:
+        result["undocumented_columns"] = sorted(valid_columns - documented_columns)
+        result["unknown_dictionary_columns"] = sorted(dictionary_columns - valid_columns)
+    return result
 
 
-@lru_cache(maxsize=128)
 def _profile_column(column_name: str) -> dict:
-    """
-    Calculate and cache statistical information for a column.
-
-    This function is separate from the LangChain tool so
-    that lru_cache can cache results by column name.
-    """
+    """Calculate a bounded statistical summary without returning raw rows."""
     data = read_data()
 
     if column_name not in data.columns:
@@ -191,40 +187,13 @@ def _profile_column(column_name: str) -> dict:
             ),
         }
 
-    # Low-cardinality columns also receive frequencies.
-    if distinct_count <= 10:
-        counts = column.value_counts(dropna=True)
-
-        result["value_counts"] = [
-            {
-                "value": str(value),
-                "count": int(count),
-            }
-            for value, count in counts.items()
-        ]
-
-    # High-cardinality non-numerical columns:
-    # return only the most frequent values.
-    elif not is_numeric:
-        counts = column.value_counts(
-            dropna=True
-        ).head(10)
-
-        result["top_values"] = [
-            {
-                "value": str(value),
-                "count": int(count),
-            }
-            for value, count in counts.items()
-        ]
-
     return result
 
 
 @tool
 def get_column_info(column_name: str) -> dict:
     """
-    Profile one column (stats / top values). Call once per column needed for
-    filters or categorical mappings—never profile every column.
+    Return aggregate numeric stats and null/distinct counts without value samples.
+    Call only for a specific numeric column whose scale or range needs checking.
     """
     return _profile_column(column_name)

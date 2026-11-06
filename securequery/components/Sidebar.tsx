@@ -8,6 +8,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { useDataset } from "@/context/DatasetProvider";
+import { ModelProviderSwitcher } from "@/components/ModelProviderSwitcher";
 import type { NavView } from "@/lib/types";
 
 const NAV: { id: NavView; label: string; icon: typeof LayoutGrid }[] = [
@@ -74,12 +75,15 @@ export function Sidebar() {
       </nav>
 
       <div className="border-t border-[#e5e7eb] p-3">
-        <div className="flex gap-2 border border-[#e5e7eb] bg-white p-3">
-          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#111827]" />
-          <p className="text-[12px] leading-snug text-[#4b5563]">
-            Local Engine Verified — No LLM touches patient rows. Stats &
-            profiles run 100% in-browser.
-          </p>
+        <div className="space-y-2">
+          <ModelProviderSwitcher />
+          <div className="flex gap-2 border border-[#e5e7eb] bg-white p-3">
+            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#111827]" />
+            <p className="text-[12px] leading-snug text-[#4b5563]">
+              Local Engine Verified — No LLM touches patient rows. Stats &
+              profiles run 100% in-browser.
+            </p>
+          </div>
         </div>
       </div>
     </aside>

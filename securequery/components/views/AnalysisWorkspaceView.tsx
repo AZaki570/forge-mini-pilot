@@ -5,7 +5,7 @@ import { useDataset } from "@/context/DatasetProvider";
 import { AnalysisChart, KpiStrip } from "@/components/AnalysisChart";
 import { NoDatasetPlaceholder } from "@/components/NoDatasetPlaceholder";
 import { pickChartKind, SUGGESTED_PROMPTS } from "@/lib/queryEngine";
-import type { AnalysisResult, ChartKind } from "@/lib/types";
+import type { AnalysisResult, ChartEngine, ChartKind } from "@/lib/types";
 
 type InspectorTab = "chart" | "table" | "sql" | "method";
 
@@ -20,6 +20,7 @@ export function AnalysisWorkspaceView() {
   const [input, setInput] = useState("");
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("chart");
   const [chartKind, setChartKind] = useState<ChartKind>("BAR");
+  const [chartEngine, setChartEngine] = useState<ChartEngine>("echarts");
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const latest = thread[thread.length - 1] ?? null;
@@ -132,21 +133,46 @@ export function AnalysisWorkspaceView() {
             Verification inspector
           </h2>
           {latest && (
-            <div className="flex gap-1">
-              {latest.compatibleCharts.map((k) => (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => setChartKind(k)}
-                  className={`border px-1.5 py-0.5 font-mono text-[10px] ${
-                    effectiveChart === k
-                      ? "border-[#111827] bg-[#111827] text-white"
-                      : "border-[#e5e7eb] text-[#374151]"
-                  }`}
-                >
-                  {k}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {latest.compatibleCharts.length > 0 && (
+                <div className="flex gap-1" role="group" aria-label="Chart renderer">
+                  {([
+                    ["echarts", "ECharts"],
+                    ["plotly", "Plotly"],
+                  ] as const).map(([engine, label]) => (
+                    <button
+                      key={engine}
+                      type="button"
+                      aria-pressed={chartEngine === engine}
+                      onClick={() => setChartEngine(engine)}
+                      className={`border px-1.5 py-0.5 text-[10px] hover:border-[#6b7280] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111827] ${
+                        chartEngine === engine
+                          ? "border-[#111827] bg-[#111827] text-white"
+                          : "border-[#e5e7eb] text-[#374151]"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="flex gap-1" role="group" aria-label="Chart type">
+                {latest.compatibleCharts.map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    aria-pressed={effectiveChart === k}
+                    onClick={() => setChartKind(k)}
+                    className={`border px-1.5 py-0.5 font-mono text-[10px] hover:border-[#6b7280] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111827] ${
+                      effectiveChart === k
+                        ? "border-[#111827] bg-[#111827] text-white"
+                        : "border-[#e5e7eb] text-[#374151]"
+                    }`}
+                  >
+                    {k}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
         </div>
@@ -175,11 +201,17 @@ export function AnalysisWorkspaceView() {
             </p>
           ) : inspectorTab === "chart" ? (
             <div className="h-64 md:h-80">
-              {latest.chartData.length > 0 ? (
-                <AnalysisChart result={latest} chartKind={effectiveChart} />
+              {latest.compatibleCharts.length > 0 && latest.chartData.length > 0 ? (
+                <AnalysisChart
+                  result={latest}
+                  chartKind={effectiveChart}
+                  engine={chartEngine}
+                />
               ) : (
                 <p className="flex h-full items-center justify-center text-[13px] text-[#6b7280]">
-                  This answer has no chart data. Open the Data Table or SQL Query tab.
+                  {latest.taskType === "sql_only"
+                    ? "This request was classified as SQL only. Open the Data Table or SQL Query tab."
+                    : "This answer has no chart-ready data. Open the Data Table or SQL Query tab."}
                 </p>
               )}
             </div>
