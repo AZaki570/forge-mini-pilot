@@ -1,0 +1,145 @@
+import pytest
+
+from forge.brief import dataset_facts
+from forge.contracts import AgentReply, Attempt, RunResult
+from forge.referee import referee
+
+LACTATE = {"primary_diagnosis_category", "highest_lactate_mmol_l", "patient_id"}
+ROWS = [
+    {"diagnosis": "Sepsis", "n": 20, "avg_lactate": 3.1},
+    {"diagnosis": "Cardiac", "n": 15, "avg_lactate": 2.4},
+    {"diagnosis": "Respiratory", "n": 30, "avg_lactate": 1.9},
+]
+
+
+def table_attempt(agent, rows, *, keys=("diagnosis",), n_column="n", unit="value", columns_used=LACTATE,
+                  column_names=None):
+    names = column_names or (list(rows[0]) if rows else ["diagnosis", "n", "avg_lactate"])
+    return Attempt(
+        agent=agent,
+        reply=AgentReply(code="answer = ...", unit=unit, key_columns=list(keys), n_column=n_column),
+        run=RunResult(ok=True, answer={"columns": names, "rows": rows}),
+        columns_in_code=sorted(columns_used),
+    )
+
+
+def with_row(rows, index, **changes):
+    changed = [dict(row) for row in rows]
+    changed[index].update(changes)
+    return changed
+
+
+@pytest.fixture
+def facts(df, columns):
+    return dataset_facts(df, columns)
+
+
+def test_identical_tables_agree(facts):
+    verdict = referee(table_attempt("writer", ROWS), table_attempt("checker", ROWS), facts)
+    assert verdict.status == "pass"
+    assert verdict.answer.rows == ROWS
+
+
+def test_row_order_does_not_matter(facts):
+    verdict = referee(table_attempt("writer", ROWS), table_attempt("checker", list(reversed(ROWS))), facts)
+    assert verdict.status == "pass"
+
+
+def test_key_case_and_spaces_do_not_matter(facts):
+    checker = with_row(ROWS, 0, diagnosis=" sepsis ")
+    assert referee(table_attempt("writer", ROWS), table_attempt("checker", checker), facts).status == "pass"
+
+
+def test_different_column_names_match_by_position(facts):
+    renamed = [{"dx": r["diagnosis"], "count": r["n"], "mean_lactate": r["avg_lactate"]} for r in ROWS]
+    checker = table_attempt("checker", renamed, keys=("dx",), n_column="count")
+    assert referee(table_attempt("writer", ROWS), checker, facts).status == "pass"
+
+
+def test_missing_group_is_groups(facts):
+    verdict = referee(table_attempt("writer", ROWS), table_attempt("checker", ROWS[:2]), facts)
+    assert verdict.status == "retry"
+    assert verdict.category == "groups"
+
+
+def test_blank_group_on_one_side_is_groups(facts):
+    writer = ROWS + [{"diagnosis": None, "n": 4, "avg_lactate": 2.0}]
+    verdict = referee(table_attempt("writer", writer), table_attempt("checker", ROWS), facts)
+    assert verdict.category == "groups"
+
+
+def test_blank_group_on_both_sides_agrees(facts):
+    both = ROWS + [{"diagnosis": None, "n": 4, "avg_lactate": 2.0}]
+    assert referee(table_attempt("writer", both), table_attempt("checker", both), facts).status == "pass"
+
+
+def test_same_mean_different_n_is_counts(facts):
+    checker = with_row(ROWS, 0, n=34)
+    verdict = referee(table_attempt("writer", ROWS), table_attempt("checker", checker), facts)
+    assert verdict.category == "counts"
+
+
+def test_float_and_int_n_are_equal(facts):
+    checker = [dict(row, n=float(row["n"])) for row in ROWS]
+    assert referee(table_attempt("writer", ROWS), table_attempt("checker", checker), facts).status == "pass"
+
+
+def test_value_mismatch_is_values(facts):
+    checker = with_row(ROWS, 2, avg_lactate=2.6)
+    verdict = referee(table_attempt("writer", ROWS), table_attempt("checker", checker), facts)
+    assert verdict.category == "values"
+
+
+def test_rounding_difference_in_cells_agrees(facts):
+    checker = with_row(ROWS, 0, avg_lactate=3.14)
+    assert referee(table_attempt("writer", ROWS), table_attempt("checker", checker), facts).status == "pass"
+
+
+def test_scalar_vs_table_is_shape(facts):
+    scalar = Attempt(
+        agent="checker",
+        reply=AgentReply(code="answer = ...", unit="value"),
+        run=RunResult(ok=True, answer=3.1),
+        columns_in_code=sorted(LACTATE),
+    )
+    verdict = referee(table_attempt("writer", ROWS), scalar, facts)
+    assert verdict.category == "shape"
+
+
+def test_n_declared_on_one_side_only_is_shape(facts):
+    no_n = [{"diagnosis": r["diagnosis"], "avg_lactate": r["avg_lactate"]} for r in ROWS]
+    verdict = referee(table_attempt("writer", ROWS), table_attempt("checker", no_n, n_column=None), facts)
+    assert verdict.category == "shape"
+
+
+def test_percent_cell_over_100_is_sanity(facts):
+    rows = [{"sex": "Female", "n": 50, "pct_died": 140.0}, {"sex": "Male", "n": 50, "pct_died": 10.0}]
+    cols = {"sex", "in_hospital_death", "patient_id"}
+    writer = table_attempt("writer", rows, keys=("sex",), unit="percent", columns_used=cols)
+    checker = table_attempt("checker", rows, keys=("sex",), unit="percent", columns_used=cols)
+    verdict = referee(writer, checker, facts)
+    assert verdict.category == "sanity"
+
+
+def test_value_cell_outside_dictionary_range_is_sanity(facts):
+    rows = [{"sex": "Female", "n": 50, "mean_age": 140.0}, {"sex": "Male", "n": 50, "mean_age": 60.0}]
+    cols = {"sex", "age_years", "patient_id"}
+    writer = table_attempt("writer", rows, keys=("sex",), columns_used=cols)
+    checker = table_attempt("checker", rows, keys=("sex",), columns_used=cols)
+    assert referee(writer, checker, facts).category == "sanity"
+
+
+def test_count_table_over_patient_limit_is_sanity(facts):
+    rows = [{"sex": "Female", "patients": 150}, {"sex": "Male", "patients": 50}]
+    cols = {"sex", "patient_id"}
+    writer = table_attempt("writer", rows, keys=("sex",), n_column=None, unit="patients", columns_used=cols)
+    checker = table_attempt("checker", rows, keys=("sex",), n_column=None, unit="patients", columns_used=cols)
+    assert referee(writer, checker, facts).category == "sanity"
+
+
+@pytest.mark.parametrize("checker_rows", [ROWS[:2], with_row(ROWS, 0, n=34), with_row(ROWS, 2, avg_lactate=2.6)])
+def test_feedback_has_no_keys_or_values(facts, checker_rows):
+    verdict = referee(table_attempt("writer", ROWS), table_attempt("checker", checker_rows), facts)
+    feedback = verdict.feedback.lower()
+    for leaked in ["sepsis", "respiratory", "3.1", "2.6", "34", "20"]:
+        assert leaked not in feedback

@@ -6,7 +6,8 @@ patient values, and never tells the checker what the writer got.
 """
 import math
 
-from forge.contracts import Attempt, Scalar, Verdict
+from forge.contracts import Attempt, Scalar, Table, Verdict
+from forge.tables import FEEDBACK as TABLE_FEEDBACK, compare_tables
 
 REL_TOL = 1e-3
 ABS_TOL = 0.051  # allows rounding to 1 decimal place
@@ -96,7 +97,16 @@ def referee(writer: Attempt, checker: Attempt, facts: dict) -> Verdict:
                        feedback="The two independent checks used different denominators for the percentage. "
                                 "Re-read the question: is it a percent of patients, ICU stays or days?")
 
-    if not _answers_agree(writer.run.answer, checker.run.answer, writer.reply.unit):
+    writer_table = isinstance(writer.run.answer, Table)
+    if writer_table != isinstance(checker.run.answer, Table):
+        return Verdict(status="retry", category="shape",
+                       reason="One check returned a single value and the other a table.",
+                       feedback=TABLE_FEEDBACK["shape"])
+    if writer_table:
+        verdict = compare_tables(writer, checker, facts)
+        if verdict:
+            return verdict
+    elif not _answers_agree(writer.run.answer, checker.run.answer, writer.reply.unit):
         return Verdict(status="retry", category="values", reason=f"The answers differ: writer got {writer.run.answer}, "
                                               f"checker got {checker.run.answer}.",
                        feedback="The two independent checks got different answers. Re-read the question and "
@@ -111,7 +121,7 @@ def referee(writer: Attempt, checker: Attempt, facts: dict) -> Verdict:
                    f"{only_writer}; only the checker used {only_checker}.")
         return Verdict(status="retry", category="columns", reason=message, feedback=message)
 
-    problem = _sanity_problem(writer, facts)
+    problem = None if writer_table else _sanity_problem(writer, facts)  # tables were checked per cell
     if problem:
         return Verdict(status="retry", category="sanity", reason=f"Sanity check failed: {problem} (got {writer.run.answer}).",
                        feedback=f"Sanity check failed: {problem}.")
