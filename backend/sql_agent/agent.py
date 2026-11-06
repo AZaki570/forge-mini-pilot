@@ -269,6 +269,7 @@ def ask_agent(
     task_type: str = "sql_only",
     dataset=None,
     data_dictionary=None,
+    feedback: str | None = None,
 ) -> SQLAgentOutput:
     start = time.perf_counter()
     logger.info("WORKFLOW START")
@@ -282,6 +283,7 @@ def ask_agent(
                 "data_dictionary": data_dictionary,
                 "attempts": 0,
                 "status": "running",
+                "cross_check_feedback": feedback,
             },
             config={"callbacks": [AgentLogger()]},
         )

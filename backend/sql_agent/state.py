@@ -146,4 +146,6 @@ class SQLAgentState(TypedDict, total=False):
     error: str | None
     status: Literal["running", "success", "error", "clarification_required"]
     final_response: FinalResult | None
+    # Value-free note from the independent cross-check when a previous round disagreed.
+    cross_check_feedback: str | None
     execution_results: dict[str, Any] | None
