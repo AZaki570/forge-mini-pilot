@@ -93,3 +93,25 @@ def test_generator_user_message_wraps_question():
     assert "<prefetched_context>" in message
     assert "User question:" in message
     assert "count patients" in message
+
+
+def _payload(text):
+    return json.loads(text.split("<prefetched_context>\n", 1)[1].split("\n</prefetched_context>", 1)[0])
+
+
+def test_grain_note_states_rows_per_patient_from_the_data():
+    note = _payload(build_prefetched_context("how many patients were ventilated"))["grain_note"]
+    assert "413 rows for 100 patients" in note
+    assert "Each row is one patient on one ICU day" in note
+    assert "Never count rows as patients" in note
+
+
+def test_grain_note_for_one_row_per_patient_data():
+    import pandas as pd
+    from sql_agent.tools.database import DATA_DESCRIPTION_PATH, DB_PATH, use_dataset
+
+    one_per_patient = pd.read_csv(DB_PATH).drop_duplicates("patient_id")
+    with use_dataset(one_per_patient, pd.read_csv(DATA_DESCRIPTION_PATH)):
+        note = _payload(build_prefetched_context("how many patients"))["grain_note"]
+    assert "Each row is one patient." in note
+    assert "Never count rows" not in note

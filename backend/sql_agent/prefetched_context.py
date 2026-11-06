@@ -1,5 +1,8 @@
 import json
 import re
+import pandas as pd
+
+from .tools.database import TABLE_NAME, read_data, read_data_dictionary
 from .tools.schema import get_data_dictionary, get_schema
 
 MAX_RELEVANT_COLUMNS = 5
@@ -92,6 +95,29 @@ def columns_relevant_to_question(
     return matched[:MAX_RELEVANT_COLUMNS]
 
 
+def _grain_note() -> str:
+    """What one row is, computed from the mounted data so it is never guessed.
+
+    The table is called `patients`, but in ICU data a row is usually one patient-day;
+    counting rows as patients is the most common wrong answer.
+    """
+    data = read_data()
+    if "patient_id" not in data.columns:
+        return ("Check the data dictionary for what one row represents before counting rows; "
+                "count distinct identifiers for people.")
+    rows, patients = len(data), int(data["patient_id"].nunique())
+    if rows == patients:
+        return f"The table {TABLE_NAME} has {rows} rows for {patients} patients. Each row is one patient."
+    levels = set(read_data_dictionary().get("level", pd.Series(dtype=str)).astype(str).str.lower())
+    unit = "one patient on one ICU day" if "day" in levels else "one observation of a patient"
+    stays = (f" and {int(data['icu_visit_id'].nunique())} ICU stays (count distinct icu_visit_id)"
+             if "icu_visit_id" in data.columns else "")
+    return (f"The table {TABLE_NAME} has {rows} rows for {patients} patients{stays}, about "
+            f"{rows / patients:.1f} rows per patient. Each row is {unit}, not one patient. "
+            "Never count rows as patients: count distinct patient_id. Count rows only when the "
+            "question is about patient-days.")
+
+
 def build_prefetched_context(question: str) -> str:
     """
     Run schema and targeted dictionary lookups in Python and inject their results.
@@ -130,10 +156,7 @@ def build_prefetched_context(question: str) -> str:
             "table_name": full_dictionary["table_name"],
             "columns": relevant_entries,
         },
-        "grain_note": (
-            "Rows are typically patient-day observations; use patient_id for "
-            "patient-level counts unless the question requires patient-day analysis."
-        ),
+        "grain_note": _grain_note(),
     }
 
     return (

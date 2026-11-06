@@ -4,7 +4,6 @@ import pandas as pd
 from forge.prep import ColumnInfo, ID_COLUMNS
 
 COUNTING_RULES = """COUNTING RULES
-- Each row is ONE patient on ONE ICU day. Columns with level Patient or Visit repeat on every row of that patient.
 - "How many patients" means count each patient once (nunique of patient_id, or group by patient_id first).
 - Only count rows when the question is explicitly about days or patient-days.
 - Patient-level averages and percentages: deduplicate by patient_id first. Never average repeated rows.
@@ -33,7 +32,20 @@ def build_brief(df: pd.DataFrame, columns: dict[str, ColumnInfo]) -> str:
         f"(so a patient count can never exceed {df['patient_id'].nunique()} "
         f"and a day count can never exceed {len(df)})."
     )
-    return f"{size}\n\n{COUNTING_RULES}\nCOLUMNS\n" + "\n".join(column_lines)
+    rules = COUNTING_RULES.replace("COUNTING RULES\n", f"COUNTING RULES\n{_grain_rule(df, columns)}\n", 1)
+    return f"{size}\n\n{rules}\nCOLUMNS\n" + "\n".join(column_lines)
+
+
+def _grain_rule(df: pd.DataFrame, columns: dict[str, ColumnInfo]) -> str:
+    """What one row is, computed from the data rather than assumed."""
+    rows, patients = len(df), df["patient_id"].nunique()
+    if rows == patients:
+        return f"- This table has {rows} rows for {patients} patients. Each row is ONE patient."
+    day_level = any(info.level.lower() == "day" for info in columns.values())
+    unit = "ONE patient on ONE ICU day" if day_level else "ONE observation of a patient"
+    return (f"- This table has {rows} rows for {patients} patients (about {rows / patients:.1f} rows per patient). "
+            f"Each row is {unit}, not one patient. Never count rows as patients. "
+            "Columns with level Patient or Visit repeat on every row of that patient.")
 
 
 def dataset_facts(df: pd.DataFrame, columns: dict[str, ColumnInfo]) -> dict:

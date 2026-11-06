@@ -34,3 +34,16 @@ def test_counting_rules_define_n_bands_and_stays(df, columns):
     brief = build_brief(df, columns)
     for needed in ["recorded value", "18-29", "65+", "icu_visit_id", "single value"]:
         assert needed in brief
+
+
+def test_brief_states_grain_from_the_data(df, columns):
+    brief = build_brief(df, columns)
+    assert "413 rows for 100 patients" in brief
+    assert "Each row is ONE patient on ONE ICU day" in brief
+    assert "Never count rows as patients" in brief
+
+
+def test_brief_for_one_row_per_patient_data(df, columns):
+    brief = build_brief(df.drop_duplicates("patient_id"), columns)
+    assert "Each row is ONE patient." in brief
+    assert "Never count rows as patients" not in brief
