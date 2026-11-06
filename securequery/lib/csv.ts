@@ -123,6 +123,9 @@ export function parseCsvText(text: string, fileName: string): Dataset {
     const coerced = rows.map((r) => {
       const v = r[name];
       if (kind === "continuous") {
+        // Keep blank cells blank. Number("") is 0, which used to turn
+        // missing lab values into fake zeros.
+        if (v === "" || v === null || v === undefined) return "";
         const n = Number(v);
         return Number.isNaN(n) ? "" : n;
       }

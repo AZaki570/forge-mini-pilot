@@ -1,7 +1,7 @@
 import type { EChartsOption } from "echarts";
 import type { AnalysisResult, ChartKind } from "./types";
 
-const COLORS = ["#111827", "#4b5563", "#6b7280", "#9ca3af", "#d1d5db"];
+const COLORS = ["#2A78D6", "#EB6834", "#1BAF7A", "#EDA100", "#E87BA4", "#6250D6", "#9B9A94"];
 
 function numberValue(value: string | number | null | undefined): number | null {
   if (typeof value === "number") return Number.isFinite(value) ? value : null;
@@ -79,7 +79,15 @@ export function buildEChartsOption(
         const row = groupRows.find((candidate) => candidate[chartXKey] === x);
         return numberValue(row?.[chartYKey]);
       }),
-      itemStyle: { color: COLORS[index % COLORS.length] },
+      itemStyle:
+        effectiveChart !== "LINE" && groups.length === 1
+          ? {
+              // One series: give each category its own color.
+              color: (params: { dataIndex: number }) => COLORS[params.dataIndex % COLORS.length],
+              borderRadius: [4, 4, 0, 0],
+            }
+          : { color: COLORS[index % COLORS.length], borderRadius: effectiveChart === "LINE" ? 0 : [4, 4, 0, 0] },
+      label: effectiveChart === "LINE" ? undefined : { show: xValues.length <= 12, position: "top" as const, fontSize: 11, color: "#3d3a45" },
       lineStyle: { width: 2 },
     };
   });
@@ -109,7 +117,7 @@ export function buildEChartsOption(
       nameLocation: "middle",
       nameGap: 42,
       axisLabel: { fontSize: 10 },
-      splitLine: { lineStyle: { color: "#e5e7eb", type: "dashed" } },
+      splitLine: { lineStyle: { color: "#efedf3", type: "dashed" } },
     },
     series,
   };

@@ -158,6 +158,7 @@ interface DatasetContextValue {
   thread: AnalysisResult[];
   agentBusy: boolean;
   pendingQuestion: string | null;
+  agentProgress: { message: string; phase: string } | null;
   ask: (question: string) => Promise<void>;
   importModalOpen: boolean;
   openImportModal: () => void;
@@ -175,6 +176,7 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
   const [thread, setThread] = useState<AnalysisResult[]>([]);
   const [agentBusy, setAgentBusy] = useState(false);
   const [pendingQuestion, setPendingQuestion] = useState<string | null>(null);
+  const [agentProgress, setAgentProgress] = useState<{ message: string; phase: string } | null>(null);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const lastSyncedId = useRef<string | null>(null);
 
@@ -298,6 +300,7 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
 
       setAgentBusy(true);
       setPendingQuestion(trimmed);
+      setAgentProgress(null);
       try {
         if (lastSyncedId.current !== activeDataset.id) {
           const response = await syncDatasetToSqlAgent(activeDataset);
@@ -305,7 +308,9 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
             lastSyncedId.current = activeDataset.id;
           }
         }
-        const result = await querySqlAgentStream(activeDataset.id, trimmed, () => {});
+        const result = await querySqlAgentStream(activeDataset.id, trimmed, (message, phase) => {
+          setAgentProgress({ message, phase });
+        });
         setThread((prev) => [...prev, result]);
       } catch (err) {
         if (err instanceof Error && err.message === "DATA_REVIEW_REQUIRED") {
@@ -323,6 +328,7 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
       } finally {
         setAgentBusy(false);
         setPendingQuestion(null);
+        setAgentProgress(null);
       }
     },
     [activeDataset],
@@ -342,6 +348,7 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
     thread,
     agentBusy,
     pendingQuestion,
+    agentProgress,
     ask,
     importModalOpen,
     openImportModal: () => setImportModalOpen(true),

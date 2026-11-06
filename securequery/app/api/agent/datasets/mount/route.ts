@@ -18,6 +18,7 @@ export async function POST(request: Request) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
       cache: "no-store",
+      signal: AbortSignal.timeout(20_000),
     });
     const data = await upstream.json();
     if (!upstream.ok) {
@@ -28,7 +29,10 @@ export async function POST(request: Request) {
     }
     return NextResponse.json(data);
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Agent unreachable";
+    const timedOut = err instanceof Error && err.name === "TimeoutError";
+    const message = timedOut
+      ? "The SecureQuery server didn't respond within 20 seconds. Make sure the backend is running, then try again."
+      : "Couldn't reach the SecureQuery server. Start the backend (npm run dev:api) and try again.";
     return NextResponse.json({ detail: message }, { status: 502 });
   }
 }
