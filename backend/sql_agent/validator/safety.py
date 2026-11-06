@@ -7,6 +7,7 @@ from sqlglot import exp
 ALLOWED_FUNCTIONS = {
     "ABS",
     "AVG",
+    "CAST",
     "CEIL",
     "CEILING",
     "COALESCE",
@@ -175,6 +176,11 @@ def validate_safety(sql: str) -> dict:
             elif isinstance(node, exp.Case):
                 # Standard CASE expression; inner branches are checked
                 # when walked as separate nodes.
+                continue
+
+            elif isinstance(node, exp.Connector):
+                # AND / OR join conditions; newer SQLGlot versions class them as
+                # functions. Their operands are checked as separate nodes.
                 continue
 
             elif isinstance(node, exp.If) and isinstance(node.parent, exp.Case):

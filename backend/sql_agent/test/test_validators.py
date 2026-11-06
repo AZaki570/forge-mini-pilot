@@ -40,6 +40,24 @@ def test_validate_sql_still_rejects_unlisted_function_inside_case():
     assert result["valid"] is False
 
 
+def test_validate_sql_accepts_and_or_conditions():
+    for sql in [
+        "SELECT COUNT(*) FROM patients WHERE age_years > 50 AND sex = 'Male'",
+        "SELECT COUNT(*) FROM patients WHERE age_years > 50 OR sex = 'Male'",
+    ]:
+        assert validate_sql(sql)["valid"] is True, sql
+
+
+def test_validate_sql_accepts_cast():
+    result = validate_sql("SELECT CAST(SUM(vasopressor_use) AS INTEGER) AS n FROM patients")
+    assert result["valid"] is True
+
+
+def test_validate_sql_still_rejects_unlisted_function_inside_and():
+    result = validate_sql("SELECT COUNT(*) FROM patients WHERE age_years > 50 AND read_csv('x') IS NULL")
+    assert result["valid"] is False
+
+
 def test_validate_sql_rejects_unsafe_query():
     result = validate_sql("DROP TABLE patients")
     assert result["valid"] is False
