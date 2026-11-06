@@ -46,6 +46,7 @@ NP_ALLOWED = {
 }
 MODULE_ALLOWED = {"pd": PD_ALLOWED, "np": NP_ALLOWED}
 MAX_TEXT_ANSWER = 200
+MAX_TABLE_ROWS = 100  # same as the SQL agent's DEFAULT_MAX_ROWS
 
 # Runs inside the child process. Reads the frame and code from its working directory,
 # writes the outcome to result.json.
@@ -71,7 +72,42 @@ safe_builtins = {name: getattr(builtins, name) for name in SAFE}
 safe_builtins["print"] = lambda *args, **kwargs: None  # stdout carries the result
 
 
+def cell(value):
+    if value is None:
+        return None
+    if isinstance(value, np.generic):
+        value = value.item()
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    try:
+        if pd.isna(value):
+            return None
+    except (TypeError, ValueError):
+        pass
+    if isinstance(value, (bool, int, float, str)):
+        return value
+    if hasattr(value, "isoformat"):
+        return value.isoformat()
+    return str(value)
+
+
+def table(value):
+    if isinstance(value, pd.Series):
+        value = value.to_frame()
+    if any(name is not None for name in value.index.names):
+        value = value.reset_index()  # group keys live in a named index after groupby
+    if len(value) == 0:
+        return None, "answer table has no rows"
+    if len(value) > MAX_TABLE_ROWS:
+        return None, f"answer table has more than {MAX_TABLE_ROWS} rows, too large to check"
+    columns = [str(name) for name in value.columns]
+    rows = [dict(zip(columns, map(cell, record))) for record in value.itertuples(index=False, name=None)]
+    return {"columns": columns, "rows": rows}, None
+
+
 def convert(value):
+    if isinstance(value, (pd.DataFrame, pd.Series)):
+        return table(value)
     if isinstance(value, np.generic):
         value = value.item()
     if isinstance(value, bool):
@@ -84,7 +120,7 @@ def convert(value):
         return None, "answer is NaN or missing"
     if isinstance(value, str) and len(value) <= MAX_TEXT_ANSWER:
         return value, None
-    return None, f"answer must be a number or short string, got {type(value).__name__}"
+    return None, f"answer must be a number or short string, or a small table, got {type(value).__name__}"
 
 
 try:
@@ -99,7 +135,7 @@ except Exception as exc:
     result = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 out.write("\n" + json.dumps(result) + "\n")
 out.flush()
-'''.replace("MAX_TEXT_ANSWER", str(MAX_TEXT_ANSWER))
+'''.replace("MAX_TEXT_ANSWER", str(MAX_TEXT_ANSWER)).replace("MAX_TABLE_ROWS", str(MAX_TABLE_ROWS))
 
 
 class UnsafeCode(ValueError):
