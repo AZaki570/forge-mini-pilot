@@ -93,7 +93,7 @@ export function ImportDatasetModal() {
     }
   };
 
-  const step = pendingImport ? 3 : !cohortFile ? 1 : !dictFile ? 2 : 4;
+  const step = pendingImport ? 3 : !cohortFile ? 1 : !dictFile ? 2 : 3;
   const canMount = Boolean(pendingImport) || Boolean(cohortFile && dictFile);
   const footerHint = pendingImport
     ? `${acceptedIssueIds.length} of ${pendingImport.issues.length} fixes selected`
@@ -118,7 +118,7 @@ export function ImportDatasetModal() {
             <p className="mt-1 text-[14px] text-[#55525e]">
               {pendingImport
                 ? "Choose which suggested fixes to apply before analysis."
-                : "Add both files. We check the data before it\u2019s mounted."}
+                : "Both files are required. Then click Mount dataset."}
             </p>
           </div>
           <button
@@ -132,7 +132,7 @@ export function ImportDatasetModal() {
         </div>
 
         <div className="space-y-3.5 px-6 py-5">
-          <StepTracker step={step} />
+          <StepTracker step={step} working={busy} />
 
           {pendingImport ? (
             <>
@@ -284,7 +284,7 @@ export function ImportDatasetModal() {
               className="flex h-[42px] items-center gap-2 rounded-[10px] bg-[#4e2a84] px-[18px] text-[14px] font-semibold text-white hover:bg-[#3b1f66] disabled:cursor-not-allowed disabled:opacity-45"
             >
               {pendingImport ? <Check className="h-4 w-4" /> : <Upload className="h-4 w-4" />}
-              {busy ? "Checking\u2026" : pendingImport ? "Confirm and mount" : "Mount dataset"}
+              {busy ? "Mounting\u2026" : pendingImport ? "Confirm and mount" : "Mount dataset"}
             </button>
           </div>
         </div>
@@ -293,9 +293,9 @@ export function ImportDatasetModal() {
   );
 }
 
-const STEPS = ["Cohort", "Dictionary", "Check data", "Mount"] as const;
+const STEPS = ["Cohort", "Dictionary", "Mount"] as const;
 
-function StepTracker({ step }: { step: number }) {
+function StepTracker({ step, working }: { step: number; working: boolean }) {
   return (
     <ol aria-label="Import progress" className="flex items-center gap-2.5">
       {STEPS.map((label, stepIndex) => {
@@ -325,7 +325,7 @@ function StepTracker({ step }: { step: number }) {
                   done
                     ? "bg-[#15803d] text-white"
                     : current
-                      ? "bg-[#4e2a84] text-white shadow-[0_0_0_4px_#e4daf2]"
+                      ? `bg-[#4e2a84] text-white shadow-[0_0_0_4px_#e4daf2] ${working ? "animate-pulse" : ""}`
                       : "bg-[#edebf1] text-[#6b6875]"
                 }`}
               >

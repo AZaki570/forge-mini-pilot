@@ -254,13 +254,21 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
         dictionaryFileName: input.dictionaryFileName,
         mountedAt: new Date().toISOString(),
       };
-      const response = await syncDatasetToSqlAgent(dataset, {
+      // Mount in the browser right away, like the original prototype.
+      // The server sync runs in the background and never blocks the user.
+      mountDataset(dataset);
+      void syncDatasetToSqlAgent(dataset, {
         cohortCsv: input.cohortText,
         dictionaryCsv: input.dictionaryText,
-      }, {
-        confirmIssues: input.confirmIssues,
-        acceptedIssueIds: input.acceptedIssueIds,
-      });
+      })
+        .then((response) => {
+          if (!response.confirmation_required) {
+            lastSyncedId.current = dataset.id;
+          }
+        })
+        .catch((err) => {
+          console.warn("SQL agent dataset sync failed:", err);
+        });
 
       const warnings: string[] = [];
       if (missingInDictionary.length) {
@@ -273,28 +281,11 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
           `Dictionary has ${extraInDictionary.length} extra variable(s) not in cohort: ${extraInDictionary.join(", ")}`,
         );
       }
-      if (response.confirmation_required) {
-        return {
-          warnings,
-          datasetId,
-          confirmationRequired: true,
-          issues: response.issues ?? [],
-        };
-      }
-
-      const confirmedDataset = applyConfirmedIssues(
-        dataset,
-        response.issues ?? [],
-        input.acceptedIssueIds ?? [],
-      );
-      const mountedDataset = { ...confirmedDataset, prepReviewed: true };
-      mountDataset(mountedDataset);
-      lastSyncedId.current = datasetId;
       return {
         warnings,
         datasetId,
         confirmationRequired: false,
-        issues: response.issues ?? [],
+        issues: [],
       };
     },
     [mountDataset],
@@ -310,10 +301,9 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
       try {
         if (lastSyncedId.current !== activeDataset.id) {
           const response = await syncDatasetToSqlAgent(activeDataset);
-          if (response.confirmation_required) {
-            throw new Error("DATA_REVIEW_REQUIRED");
+          if (!response.confirmation_required) {
+            lastSyncedId.current = activeDataset.id;
           }
-          lastSyncedId.current = activeDataset.id;
         }
         const result = await querySqlAgentStream(activeDataset.id, trimmed, () => {});
         setThread((prev) => [...prev, result]);
