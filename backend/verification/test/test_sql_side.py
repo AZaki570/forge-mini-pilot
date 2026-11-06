@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from forge.contracts import Table
@@ -54,7 +54,7 @@ def test_grouped_result_becomes_table_attempt():
 def test_shape_of():
     assert shape_of(make_final(["n"], [{"n": 40}])) == "scalar"
     one_group = make_final(["sex", "n"], [{"sex": "Female", "n": 50}], key_columns=["sex"])
-    assert shape_of(one_group) == "scalar"
+    assert shape_of(one_group) == "table"  # the label must be checked too
     two_groups = make_final(["sex", "n"], [{"sex": "Female", "n": 50}, {"sex": "Male", "n": 50}], key_columns=["sex"])
     assert shape_of(two_groups) == "table"
 
@@ -102,3 +102,29 @@ def test_non_success_result_is_failed_run():
 def test_sql_columns_ignores_aliases_and_tables():
     assert sql_columns(LACTATE_SQL, KNOWN) == ["highest_lactate_mmol_l", "patient_id", "sex"]
     assert sql_columns("not sql at all (((", KNOWN) == []
+
+
+def test_date_strings_from_duckdb_are_kept_as_dates():
+    rows = [{"calendar_date": "2025-07-02", "n": 3}, {"calendar_date": "2025-07-03", "n": 4}]
+    final = make_final(["calendar_date", "n"], rows, counted_by="patient_days", key_columns=["calendar_date"])
+    assert final_to_attempt(final, KNOWN).run.answer.rows[0]["calendar_date"] in ("2025-07-02", "2025-07-02T00:00:00")
+
+
+def test_uncheckable_value_type_is_failed_run_not_crash():
+    final = make_final(["stay_length"], [{"stay_length": timedelta(days=3)}], counted_by="value")
+    attempt = final_to_attempt(final, KNOWN)
+    assert attempt.run.ok is False
+    assert attempt.run.error == "answer has a value type that can't be checked"
+
+
+def test_one_row_with_a_label_is_a_table_so_the_label_is_checked():
+    final = make_final(["sex", "pct"], [{"sex": "Male", "pct": 12.0}], counted_by="percent",
+                       denominator="patients", key_columns=["sex"])
+    assert shape_of(final) == "table"
+    assert isinstance(final_to_attempt(final, KNOWN).run.answer, Table)
+
+
+def test_count_column_is_not_a_value_column():
+    final = make_final(["mean_age", "n"], [{"mean_age": 61.6, "n": 100}], counted_by="value", n_column="n")
+    assert shape_of(final) == "scalar"
+    assert final_to_attempt(final, KNOWN).run.answer == 61.6

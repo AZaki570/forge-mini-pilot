@@ -143,3 +143,42 @@ def test_feedback_has_no_keys_or_values(facts, checker_rows):
     feedback = verdict.feedback.lower()
     for leaked in ["sepsis", "respiratory", "3.1", "2.6", "34", "20"]:
         assert leaked not in feedback
+
+
+def test_date_keys_match_with_or_without_midnight_time(facts):
+    cols = {"calendar_date", "patient_id"}
+    writer = table_attempt("writer", [{"day": "2025-07-02", "n": 3}, {"day": "2025-07-03", "n": 4}],
+                           keys=("day",), n_column=None, unit="patients", columns_used=cols)
+    checker = table_attempt("checker", [{"day": "2025-07-02T00:00:00", "n": 3}, {"day": "2025-07-03T00:00:00", "n": 4}],
+                            keys=("day",), n_column=None, unit="patients", columns_used=cols)
+    assert referee(writer, checker, facts).status == "pass"
+
+
+FLAGS = {"mechanical_ventilation", "vasopressor_use", "patient_id"}
+
+
+def test_reordered_key_columns_are_matched_by_name(facts):
+    writer = table_attempt("writer", [{"vent": 1, "pressor": 0, "n": 5}, {"vent": 0, "pressor": 1, "n": 7}],
+                           keys=("vent", "pressor"), n_column=None, unit="patients", columns_used=FLAGS)
+    checker = table_attempt("checker", [{"pressor": 0, "vent": 1, "n": 5}, {"pressor": 1, "vent": 0, "n": 7}],
+                            keys=("pressor", "vent"), n_column=None, unit="patients", columns_used=FLAGS)
+    assert referee(writer, checker, facts).status == "pass"
+
+
+def test_mirrored_key_mistake_does_not_pass(facts):
+    wrong = table_attempt("writer", [{"vent": 1, "pressor": 0, "n": 7}, {"vent": 0, "pressor": 1, "n": 5}],
+                          keys=("vent", "pressor"), n_column=None, unit="patients", columns_used=FLAGS)
+    right = table_attempt("checker", [{"pressor": 0, "vent": 1, "n": 5}, {"pressor": 1, "vent": 0, "n": 7}],
+                          keys=("pressor", "vent"), n_column=None, unit="patients", columns_used=FLAGS)
+    assert referee(wrong, right, facts).status == "retry"
+
+
+def test_reordered_value_columns_are_matched_by_name(facts):
+    cols = {"sex", "highest_heart_rate", "highest_temp_c", "patient_id"}
+    writer = table_attempt("writer", [{"sex": "Female", "n": 50, "mean_hr": 90.0, "mean_temp": 37.1},
+                                      {"sex": "Male", "n": 50, "mean_hr": 95.0, "mean_temp": 37.4}],
+                           keys=("sex",), columns_used=cols)
+    checker = table_attempt("checker", [{"sex": "Female", "n": 50, "mean_temp": 37.1, "mean_hr": 90.0},
+                                        {"sex": "Male", "n": 50, "mean_temp": 37.4, "mean_hr": 95.0}],
+                            keys=("sex",), columns_used=cols)
+    assert referee(writer, checker, facts).status == "pass"

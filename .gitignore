@@ -3,3 +3,4 @@ venv/
 __pycache__/
 .superpowers/
 backend/data_team_reports.jsonl
+backend/sql_agent/agent.log

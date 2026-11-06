@@ -27,7 +27,18 @@ class _Problem(Exception):
 
 
 def _key(value: Scalar | None) -> str:
-    return "(blank)" if value is None else str(value).strip().lower()
+    if value is None:
+        return "(blank)"
+    text = str(value).strip().lower()
+    return text[:-len("t00:00:00")] if text.endswith("t00:00:00") else text  # 2025-07-02 == 2025-07-02T00:00:00
+
+
+def _by_name(writer_names: list[str], checker_names: list[str]) -> list[str]:
+    """Checker columns in the writer's order when both sides use the same names; otherwise as given."""
+    lookup = {name.strip().lower(): name for name in checker_names}
+    if sorted(lookup) != sorted(name.strip().lower() for name in writer_names):
+        return checker_names
+    return [lookup[name.strip().lower()] for name in writer_names]
 
 
 def _layout(attempt: Attempt) -> tuple[list[str], str | None, list[str]]:
@@ -93,6 +104,7 @@ def _check(writer: Attempt, checker: Attempt, facts: dict) -> None:
 
     w_keys, w_n, w_values = _layout(writer)
     c_keys, c_n, c_values = _layout(checker)
+    c_keys, c_values = _by_name(w_keys, c_keys), _by_name(w_values, c_values)
     if len(w_keys) != len(c_keys):
         raise _Problem("shape", "the tables are grouped by a different number of columns")
     if (w_n is None) != (c_n is None):

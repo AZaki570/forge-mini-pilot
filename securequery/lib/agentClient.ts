@@ -239,6 +239,41 @@ export function mapAgentResultToAnalysis(
   };
 }
 
+/**
+ * Shown when the checked answer could not be produced (service down, dropped stream).
+ * Never falls back to an unchecked calculation: no number, table or chart.
+ */
+export function agentUnavailableResult(question: string): AnalysisResult {
+  return {
+    id: `unavailable-${Date.now()}`,
+    question,
+    headline: "I couldn't get a checked answer",
+    interpretation:
+      "The analysis service didn't respond, so no numbers are shown. Please try again in a moment.",
+    kpis: [
+      { label: "Status", value: "—", sub: "not checked" },
+      { label: "Rows", value: "—" },
+      { label: "Tables", value: "—" },
+      { label: "Answer", value: "—" },
+    ],
+    chartKind: "BAR",
+    compatibleCharts: [],
+    chartXKey: "x",
+    chartYKey: "y",
+    chartData: [],
+    tableColumns: [],
+    tableRows: [],
+    sql: "-- no sql returned",
+    crossCheck: { status: "not_checked", reason: null, rounds: 0 },
+    methodology: {
+      testName: "SQL agent (LangGraph)",
+      testStatistic: "—",
+      degreesOfFreedom: "—",
+      variableRoles: "—",
+    },
+  };
+}
+
 /** Saves the question, reason and SQL for the data team. Never sends result rows. */
 export async function sendDataTeamReport(input: {
   question: string;

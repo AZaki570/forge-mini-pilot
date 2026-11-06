@@ -44,6 +44,8 @@ def _build_regeneration_message(state: SQLAgentState) -> str:
     validation = state.get("validation")
     execution = state.get("execution")
     previous_sql = state.get("sql")
+    if state.get("cross_check_feedback"):
+        parts.append(f"An independent check rejected your previous answer: {state['cross_check_feedback']}")
 
     if validation and not validation.get("valid"):
         parts.append(

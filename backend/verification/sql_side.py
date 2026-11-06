@@ -36,12 +36,17 @@ def sql_columns(sql: str, known: Iterable[str]) -> list[str]:
 
 
 def _value_columns(final: FinalResult) -> list[str]:
-    keys = set(final.metadata.key_columns if final.metadata else [])
-    return [column.key for column in final.data.columns if column.key not in keys]
+    meta = final.metadata
+    skip = set(meta.key_columns) | {meta.n_column} if meta else set()
+    return [column.key for column in final.data.columns if column.key not in skip]
 
 
 def shape_of(final: FinalResult) -> Literal["scalar", "table"]:
-    if final.data is None or (len(final.data.rows) == 1 and len(_value_columns(final)) == 1):
+    """A single value only when there is no group label to check; a labelled row stays a table."""
+    if final.data is None:
+        return "scalar"
+    has_keys = bool(final.metadata and final.metadata.key_columns)
+    if not has_keys and len(final.data.rows) == 1 and len(_value_columns(final)) == 1:
         return "scalar"
     return "table"
 
@@ -73,6 +78,8 @@ def final_to_attempt(final: FinalResult, known_columns: Iterable[str]) -> Attemp
         return _failed(reply, "answer table has no rows", columns)
 
     rows = [{name: _cell(value) for name, value in row.items()} for row in final.data.rows]
+    if any(not isinstance(value, (bool, int, float, str, type(None))) for row in rows for value in row.values()):
+        return _failed(reply, "answer has a value type that can't be checked", columns)
     if shape_of(final) == "scalar":
         answer = rows[0][_value_columns(final)[0]]
     else:

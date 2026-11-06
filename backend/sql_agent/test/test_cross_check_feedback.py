@@ -46,3 +46,21 @@ def test_no_feedback_keeps_original_message():
     messages = _ask(None)
     assert "independent check" not in messages[0]
     assert QUESTION in messages[0]
+
+
+def test_feedback_survives_the_agents_own_retry():
+    messages: list[str] = []
+    agent = MagicMock()
+    replies = [SQLResponse(status="success", sql="DROP TABLE patients", counted_by="patients"),
+               SQLResponse(status="success", sql=SQL, counted_by="patients")]
+
+    def invoke(payload, config=None):
+        messages.append(payload["messages"][0]["content"])
+        return {"structured_response": replies.pop(0) if len(replies) > 1 else replies[0]}
+
+    agent.invoke.side_effect = invoke
+    ask_agent(build_sql_workflow(agent), QUESTION,
+              dataset=pd.read_csv(DATA_DIR / "icu_synthetic_patient_days.csv"),
+              data_dictionary=pd.read_csv(DATA_DIR / "data_dictionary.csv"), feedback=FEEDBACK)
+    assert len(messages) == 2
+    assert FEEDBACK in messages[1]

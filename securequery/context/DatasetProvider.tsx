@@ -17,8 +17,7 @@ import {
 } from "@/lib/dataDictionary";
 import { syncDatasetToSqlAgent } from "@/lib/datasetAgentSync";
 import type { AnalysisResult, Dataset, NavView, PrepIssue } from "@/lib/types";
-import { querySqlAgentStream } from "@/lib/agentClient";
-import { runDeterministicQuery } from "@/lib/queryEngine";
+import { agentUnavailableResult, querySqlAgentStream } from "@/lib/agentClient";
 
 const SESSION_KEY = "securequery.session.v1";
 
@@ -315,20 +314,24 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
           }
           lastSyncedId.current = activeDataset.id;
         }
-        const result = await querySqlAgentStream(activeDataset.id, trimmed, () => {});
+        let result;
+        try {
+          result = await querySqlAgentStream(activeDataset.id, trimmed, () => {});
+        } catch (err) {
+          // The backend forgets datasets when it restarts: send it again and retry once.
+          if (!(err instanceof Error && err.message.includes("not mounted"))) throw err;
+          const response = await syncDatasetToSqlAgent(activeDataset);
+          if (response.confirmation_required) throw new Error("DATA_REVIEW_REQUIRED");
+          lastSyncedId.current = activeDataset.id;
+          result = await querySqlAgentStream(activeDataset.id, trimmed, () => {});
+        }
         setThread((prev) => [...prev, result]);
       } catch (err) {
         if (err instanceof Error && err.message === "DATA_REVIEW_REQUIRED") {
           setThread((prev) => [...prev, dataReviewRequiredResult(trimmed)]);
         } else {
-          const fallback = runDeterministicQuery(activeDataset, trimmed);
-          setThread((prev) => [
-            ...prev,
-            {
-              ...fallback,
-              interpretation: `${fallback.interpretation} (SQL agent unavailable — local deterministic parser used.)`,
-            },
-          ]);
+          // Never show an unchecked local calculation in place of a checked answer.
+          setThread((prev) => [...prev, agentUnavailableResult(trimmed)]);
         }
       } finally {
         setAgentBusy(false);

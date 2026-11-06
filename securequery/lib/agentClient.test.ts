@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mapAgentResultToAnalysis, type FinalResultPayload } from "./agentClient";
+import { agentUnavailableResult, mapAgentResultToAnalysis, type FinalResultPayload } from "./agentClient";
 
 function result(
   overrides: Partial<FinalResultPayload> = {},
@@ -102,5 +102,20 @@ describe("mapAgentResultToAnalysis", () => {
   it("treats a missing cross-check as null", () => {
     const mapped = mapAgentResultToAnalysis(result(), "q");
     expect(mapped.crossCheck).toBeNull();
+  });
+});
+
+
+describe("agentUnavailableResult", () => {
+  it("shows no numbers when the checked answer could not be produced", () => {
+    const shown = agentUnavailableResult("How many patients were ventilated?");
+
+    expect(shown.question).toBe("How many patients were ventilated?");
+    expect(shown.headline).toBe("I couldn't get a checked answer");
+    expect(shown.chartData).toEqual([]);
+    expect(shown.tableRows).toEqual([]);
+    expect(shown.compatibleCharts).toEqual([]);
+    expect(shown.kpis.every((kpi) => kpi.value === "—")).toBe(true);
+    expect(shown.crossCheck?.status).toBe("not_checked");
   });
 });
