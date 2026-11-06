@@ -6,13 +6,15 @@ import json
 import re
 import threading
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from io import StringIO
+from pathlib import Path
 from typing import Any, Literal
 
 import pandas as pd
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from sql_agent.agent import (
     ask_agent,
@@ -26,6 +28,9 @@ from sql_agent.config import logger
 from sql_agent.result_builder import build_error_final_result
 from sql_agent.state import FinalResult
 from sql_agent.tools.database import TABLE_NAME
+from forge.agents import make_checker
+from verification.checker_llm import checker_llm
+from verification.cross_check import cross_check
 
 from .prep import (
     SENTINELS,
@@ -250,14 +255,27 @@ def _query(request: QueryRequest) -> QueryResponse:
             request.question,
             model_provider=model_provider,
         ).task_type
-        output = ask_agent(
-            create_sql_workflow(model_provider=model_provider),
+        workflow = create_sql_workflow(model_provider=model_provider)
+
+        def run_sql_agent(feedback: str | None) -> FinalResult:
+            return ask_agent(
+                workflow,
+                request.question,
+                task_type=task_type,
+                dataset=mounted.frame,
+                data_dictionary=mounted.dictionary,
+                feedback=feedback,
+            ).result
+
+        # Every answer is checked by an independent second method before it is shown.
+        result = cross_check(
             request.question,
-            task_type=task_type,
-            dataset=mounted.frame,
-            data_dictionary=mounted.dictionary,
+            frame=mounted.frame,
+            dictionary=mounted.dictionary,
+            run_sql_agent=run_sql_agent,
+            checker=make_checker(checker_llm(model_provider)),
         )
-        return QueryResponse(result=output.result)
+        return QueryResponse(result=result)
     except Exception as exc:
         logger_message = f"The request could not be completed ({type(exc).__name__})."
         return QueryResponse(
@@ -271,6 +289,27 @@ def _query(request: QueryRequest) -> QueryResponse:
 
 def _event(event_type: str, **payload: Any) -> str:
     return f"data: {json.dumps({'type': event_type, **payload}, ensure_ascii=False)}\n\n"
+
+
+# Reports stay on the backend's own disk (inside Azure for real data). No result rows are stored.
+DATA_TEAM_REPORTS = Path(__file__).resolve().parents[1] / "data_team_reports.jsonl"
+_reports_lock = threading.Lock()
+
+
+class DataTeamReport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question: str = Field(min_length=1, max_length=4_000)
+    reason: str | None = Field(default=None, max_length=500)
+    sql: str | None = Field(default=None, max_length=20_000)
+
+
+@app.post("/v1/data-team-report")
+def data_team_report(report: DataTeamReport) -> dict[str, bool]:
+    line = {"time": datetime.now(timezone.utc).isoformat(), **report.model_dump()}
+    with _reports_lock, DATA_TEAM_REPORTS.open("a") as file:
+        file.write(json.dumps(line) + "\n")
+    return {"saved": True}
 
 
 @app.get("/health")
