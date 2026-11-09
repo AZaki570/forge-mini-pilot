@@ -1,0 +1,50 @@
+"""Local Ollama adapter for the Checker's two-argument model interface."""
+
+import json
+import sys
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+
+def make_ollama_model(model_name: str = "qwen2.5-coder:3b"):
+    def call_model(system: str, user: str) -> str:
+        payload = {
+            "model": model_name,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+            "stream": False,
+            "format": "json",
+            "options": {"temperature": 0, "num_ctx": 8192, "num_predict": 2048},
+        }
+        request = Request(
+            "http://127.0.0.1:11434/api/chat",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        print(f"Calling local {model_name} ...", file=sys.stderr, flush=True)
+        try:
+            with urlopen(request, timeout=180) as response:
+                result = json.load(response)
+        except HTTPError as exc:
+            print(
+                f"Ollama returned HTTP {exc.code}. Check that the model is installed.",
+                file=sys.stderr,
+            )
+            raise RuntimeError("Ollama request failed") from exc
+        except (URLError, TimeoutError) as exc:
+            print(
+                "Ollama is unavailable or timed out. Check that Ollama is running.",
+                file=sys.stderr,
+            )
+            raise RuntimeError("Ollama connection failed") from exc
+        if not result.get("done") or result.get("done_reason") == "length":
+            raise RuntimeError("Ollama response did not finish")
+        content = result.get("message", {}).get("content")
+        if not isinstance(content, str) or not content.strip():
+            raise RuntimeError("Ollama returned no response text")
+        return content
+
+    return call_model
