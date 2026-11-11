@@ -75,3 +75,17 @@ def test_one_wrong_sql_ends_in_cannot_verify(frame, dictionary):
     result = run_question(row, frame, dictionary, WRONG_Q01)
     assert result.metadata.cross_check.status == "disagreed"
     assert result.data is None and result.answer is None
+
+
+def test_weighted_mean_age_is_not_verified(frame, dictionary):
+    """Cathy's trap: averaging a patient-level column over patient-day rows weights long stays."""
+    from sql_agent.state import SQLResponse
+    row = BENCHMARK.set_index("id").loc["Q02"].to_dict() | {"id": "Q02"}
+    weighted = SQLResponse(status="success", sql="SELECT ROUND(AVG(age_years), 1) AS mean_age FROM patients",
+                           tables_used=["patients"], counted_by="value")
+    result = run_question(row, frame, dictionary, weighted)
+    assert result.metadata.cross_check.status == "disagreed"
+
+
+def test_benchmark_has_the_weighting_trap_questions():
+    assert {"Q13", "Q14", "Q15"} <= set(BENCHMARK["id"])

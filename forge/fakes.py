@@ -11,6 +11,7 @@ BENCHMARK_UNITS: dict[str, Unit] = {
     "Q01": "patients", "Q02": "value", "Q03": "patients", "Q04": "percent",
     "Q05": "text", "Q06": "value", "Q07": "value", "Q08": "patients",
     "Q09": "value", "Q10": "patients", "Q11": "days", "Q12": "percent",
+    "Q13": "value", "Q14": "value", "Q15": "value",
 }
 
 

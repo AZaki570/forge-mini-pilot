@@ -1,4 +1,4 @@
-from forge.brief import build_brief, dataset_facts
+from forge.brief import build_brief, dataset_facts, level_groups
 
 
 def test_brief_states_size_and_rules(df, columns):
@@ -47,3 +47,18 @@ def test_brief_for_one_row_per_patient_data(df, columns):
     brief = build_brief(df.drop_duplicates("patient_id"), columns)
     assert "Each row is ONE patient." in brief
     assert "Never count rows as patients" not in brief
+
+
+def test_level_groups_split_patient_and_day(columns):
+    groups = level_groups(columns)
+    assert "age_years" in groups["patient"]
+    assert "in_hospital_death" in groups["patient"]  # Visit level counts as patient-level
+    assert "lowest_gcs" in groups["day"]
+    assert groups["patient"] == sorted(groups["patient"])
+    assert not set(groups["patient"]) & set(groups["day"])
+
+
+def test_brief_lists_patient_level_columns(df, columns):
+    brief = build_brief(df, columns)
+    assert "PATIENT-LEVEL COLUMNS (same on every row of a patient; deduplicate by patient_id before averaging):" in brief
+    assert "DAY-LEVEL COLUMNS (one value per ICU day):" in brief

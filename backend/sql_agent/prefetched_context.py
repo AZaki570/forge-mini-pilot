@@ -118,6 +118,16 @@ def _grain_note() -> str:
             "question is about patient-days.")
 
 
+def _patient_level_columns() -> list[str]:
+    """Columns that repeat on every row of a patient: deduplicate before averaging them."""
+    dictionary = read_data_dictionary()
+    if not {"variable", "level"} <= set(dictionary.columns):
+        return []
+    levels = dictionary["level"].astype(str).str.lower()
+    names = dictionary.loc[levels.isin(["patient", "visit"]), "variable"].astype(str)
+    return sorted(set(names) - {"patient_id", "icu_visit_id"})
+
+
 def build_prefetched_context(question: str) -> str:
     """
     Run schema and targeted dictionary lookups in Python and inject their results.
@@ -157,6 +167,7 @@ def build_prefetched_context(question: str) -> str:
             "columns": relevant_entries,
         },
         "grain_note": _grain_note(),
+        "patient_level_columns": _patient_level_columns(),
     }
 
     return (

@@ -115,3 +115,9 @@ def test_grain_note_for_one_row_per_patient_data():
         note = _payload(build_prefetched_context("how many patients"))["grain_note"]
     assert "Each row is one patient." in note
     assert "Never count rows" not in note
+
+
+def test_payload_lists_patient_level_columns():
+    payload = _payload(build_prefetched_context("average age of ventilated patients"))
+    assert "age_years" in payload["patient_level_columns"]
+    assert "lowest_gcs" not in payload["patient_level_columns"]

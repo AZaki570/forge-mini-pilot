@@ -40,6 +40,12 @@ GOLD_SQL: dict[str, SQLResponse] = {
                  + DISTINCT_PATIENTS.format(cols="in_hospital_death")
                  + " WHERE patient_id IN (SELECT patient_id FROM patients WHERE vasopressor_use = 1)",
                  "percent", "patients"),
+    "Q13": _gold("SELECT ROUND(AVG(bmi), 1) AS mean_bmi FROM " + DISTINCT_PATIENTS.format(cols="bmi"), "value"),
+    "Q14": _gold("SELECT ROUND(AVG(age_years), 1) AS mean_age FROM "
+                 + DISTINCT_PATIENTS.format(cols="age_years")
+                 + " WHERE patient_id IN (SELECT patient_id FROM patients WHERE vasopressor_use = 1)", "value"),
+    "Q15": _gold("SELECT ROUND(COUNT(*) * 1.0 / COUNT(DISTINCT patient_id), 1) AS days_per_patient FROM patients",
+                 "value"),
 }
 
 # The double-counting mistake: ventilated patient-days instead of patients (110, not 40).

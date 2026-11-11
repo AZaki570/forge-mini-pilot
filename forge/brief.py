@@ -33,7 +33,21 @@ def build_brief(df: pd.DataFrame, columns: dict[str, ColumnInfo]) -> str:
         f"and a day count can never exceed {len(df)})."
     )
     rules = COUNTING_RULES.replace("COUNTING RULES\n", f"COUNTING RULES\n{_grain_rule(df, columns)}\n", 1)
-    return f"{size}\n\n{rules}\nCOLUMNS\n" + "\n".join(column_lines)
+    groups = level_groups({name: info for name, info in columns.items() if name in df.columns})
+    levels = (
+        "PATIENT-LEVEL COLUMNS (same on every row of a patient; deduplicate by patient_id before averaging): "
+        + ", ".join(groups["patient"])
+        + "\nDAY-LEVEL COLUMNS (one value per ICU day): " + ", ".join(groups["day"])
+    )
+    return f"{size}\n\n{rules}\n{levels}\n\nCOLUMNS\n" + "\n".join(column_lines)
+
+
+def level_groups(columns: dict[str, ColumnInfo]) -> dict[str, list[str]]:
+    """Patient-level (dictionary level Patient or Visit) vs day-level (level Day) columns, ID columns left out."""
+    patient = sorted(name for name, info in columns.items()
+                     if info.level.lower() in ("patient", "visit") and name not in ID_COLUMNS)
+    day = sorted(name for name, info in columns.items() if info.level.lower() == "day")
+    return {"patient": patient, "day": day}
 
 
 def _grain_rule(df: pd.DataFrame, columns: dict[str, ColumnInfo]) -> str:
