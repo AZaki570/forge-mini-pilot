@@ -1,6 +1,7 @@
 """Builds the dataset brief both agents read. Describes the data; never includes patient rows."""
 import pandas as pd
 
+from forge.notes import dataset_notes
 from forge.prep import ColumnInfo, ID_COLUMNS
 
 COUNTING_RULES = """COUNTING RULES
@@ -39,7 +40,9 @@ def build_brief(df: pd.DataFrame, columns: dict[str, ColumnInfo]) -> str:
         + ", ".join(groups["patient"])
         + "\nDAY-LEVEL COLUMNS (one value per ICU day): " + ", ".join(groups["day"])
     )
-    return f"{size}\n\n{rules}\n{levels}\n\nCOLUMNS\n" + "\n".join(column_lines)
+    notes = dataset_notes()
+    notes_block = f"\n\nDATASET NOTES (background written by the study team)\n{notes}" if notes else ""
+    return f"{size}\n\n{rules}\n{levels}\n\nCOLUMNS\n" + "\n".join(column_lines) + notes_block
 
 
 def level_groups(columns: dict[str, ColumnInfo]) -> dict[str, list[str]]:

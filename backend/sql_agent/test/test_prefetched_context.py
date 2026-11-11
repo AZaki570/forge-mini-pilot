@@ -121,3 +121,15 @@ def test_payload_lists_patient_level_columns():
     payload = _payload(build_prefetched_context("average age of ventilated patients"))
     assert "age_years" in payload["patient_level_columns"]
     assert "lowest_gcs" not in payload["patient_level_columns"]
+
+
+def test_payload_includes_notes_when_configured(tmp_path, monkeypatch):
+    notes = tmp_path / "notes.txt"
+    notes.write_text("CarpeDiem paper summary.")
+    monkeypatch.setenv("DATASET_NOTES_PATH", str(notes))
+    assert _payload(build_prefetched_context("how many patients"))["dataset_notes"] == "CarpeDiem paper summary."
+
+
+def test_payload_has_no_notes_when_unset(monkeypatch):
+    monkeypatch.delenv("DATASET_NOTES_PATH", raising=False)
+    assert "dataset_notes" not in _payload(build_prefetched_context("how many patients"))

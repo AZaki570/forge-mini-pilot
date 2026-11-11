@@ -62,3 +62,30 @@ def test_brief_lists_patient_level_columns(df, columns):
     brief = build_brief(df, columns)
     assert "PATIENT-LEVEL COLUMNS (same on every row of a patient; deduplicate by patient_id before averaging):" in brief
     assert "DAY-LEVEL COLUMNS (one value per ICU day):" in brief
+
+
+def test_notes_added_when_configured(df, columns, tmp_path, monkeypatch):
+    notes = tmp_path / "notes.txt"
+    notes.write_text("CarpeDiem: patients on mechanical ventilation in the Northwestern ICU, 2018-2022.")
+    monkeypatch.setenv("DATASET_NOTES_PATH", str(notes))
+    brief = build_brief(df, columns)
+    assert "DATASET NOTES" in brief
+    assert "Northwestern ICU, 2018-2022" in brief
+
+
+def test_notes_capped_at_4000_chars(df, columns, tmp_path, monkeypatch):
+    notes = tmp_path / "notes.txt"
+    notes.write_text("x" * 5000)
+    monkeypatch.setenv("DATASET_NOTES_PATH", str(notes))
+    assert "x" * 4000 in build_brief(df, columns)
+    assert "x" * 4001 not in build_brief(df, columns)
+
+
+def test_no_notes_when_unset(df, columns, monkeypatch):
+    monkeypatch.delenv("DATASET_NOTES_PATH", raising=False)
+    assert "DATASET NOTES" not in build_brief(df, columns)
+
+
+def test_missing_notes_file_is_ignored(df, columns, tmp_path, monkeypatch):
+    monkeypatch.setenv("DATASET_NOTES_PATH", str(tmp_path / "missing.txt"))
+    assert "DATASET NOTES" not in build_brief(df, columns)

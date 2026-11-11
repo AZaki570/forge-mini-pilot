@@ -2,6 +2,8 @@ import json
 import re
 import pandas as pd
 
+from forge.notes import dataset_notes
+
 from . import examples
 from .text import STOP_WORDS, _tokens  # noqa: F401  (re-exported for callers and tests)
 from .tools.database import TABLE_NAME, read_data, read_data_dictionary
@@ -155,6 +157,9 @@ def build_prefetched_context(question: str) -> str:
         # checker never sees these, so it stays independent.
         "verified_examples": examples.relevant(examples.EXAMPLES_PATH, question),
     }
+    notes = dataset_notes()
+    if notes:
+        payload["dataset_notes"] = notes
 
     return (
         "<prefetched_context>\n"
