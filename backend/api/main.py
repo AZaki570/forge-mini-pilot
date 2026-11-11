@@ -31,6 +31,8 @@ from sql_agent.tools.database import TABLE_NAME
 from forge.agents import make_checker
 from verification.checker_llm import checker_llm
 from verification.cross_check import cross_check
+from verification.question_log import log_question
+from verification.weekly_summary import QUESTION_LOG
 
 from forge.prep import (
     SENTINELS,
@@ -275,6 +277,10 @@ def _query(request: QueryRequest) -> QueryResponse:
             run_sql_agent=run_sql_agent,
             checker=make_checker(checker_llm(model_provider)),
         )
+        try:
+            log_question(QUESTION_LOG, dataset_id=request.dataset_id, question=request.question, result=result)
+        except Exception:  # the history is useful, but never worth losing an answer over
+            logger.warning("QUESTION LOG FAILED")
         return QueryResponse(result=result)
     except Exception as exc:
         logger_message = f"The request could not be completed ({type(exc).__name__})."

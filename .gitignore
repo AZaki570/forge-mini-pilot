@@ -4,3 +4,4 @@ __pycache__/
 .superpowers/
 backend/data_team_reports.jsonl
 backend/sql_agent/agent.log
+backend/question_log.jsonl
