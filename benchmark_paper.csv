@@ -1,0 +1,17 @@
+id,question,published_value,unit,tolerance,dataset_version,source,note
+P01,How many patients are in the cohort?,704,patients,0,1.9.1,"PhysioNet SCRIPT CarpeDiem v1.9.1 page, Methods / Data Description (doi:10.13026/n9xd-6d71)",
+P02,How many patient-day rows are in the dataset?,21931,patient_days,0,1.9.1,"PhysioNet SCRIPT CarpeDiem v1.9.1 page, Methods / Data Description (doi:10.13026/n9xd-6d71)",Page says patient-hospital-days
+P03,What is the median age of the patients?,62.0,value,0.5,1.9.1,"PhysioNet SCRIPT CarpeDiem v1.9.1 page, Methods / Data Description (doi:10.13026/n9xd-6d71)",Ages over 89 are recorded as 91
+P04,What is the 25th percentile of patient age?,51.0,value,0.5,1.9.1,"PhysioNet SCRIPT CarpeDiem v1.9.1 page, Methods / Data Description (doi:10.13026/n9xd-6d71)","From median [IQR] 62.0 [51.0, 71.0]"
+P05,What is the 75th percentile of patient age?,71.0,value,0.5,1.9.1,"PhysioNet SCRIPT CarpeDiem v1.9.1 page, Methods / Data Description (doi:10.13026/n9xd-6d71)","From median [IQR] 62.0 [51.0, 71.0]"
+P06,How many patients had COVID-19?,210,patients,0,1.9.1,"PhysioNet SCRIPT CarpeDiem v1.9.1 page, Methods / Data Description (doi:10.13026/n9xd-6d71)",Page says 704 patients but subtypes sum to 708 (210+67+317+114); confirm with Cathy
+P07,How many patients had pneumonia from other respiratory viruses?,67,patients,0,1.9.1,"PhysioNet SCRIPT CarpeDiem v1.9.1 page, Methods / Data Description (doi:10.13026/n9xd-6d71)",Page says 704 patients but subtypes sum to 708 (210+67+317+114); confirm with Cathy
+P08,How many patients had other (bacterial) pneumonia?,317,patients,0,1.9.1,"PhysioNet SCRIPT CarpeDiem v1.9.1 page, Methods / Data Description (doi:10.13026/n9xd-6d71)",Page says 704 patients but subtypes sum to 708 (210+67+317+114); confirm with Cathy
+P09,How many patients were adjudicated as respiratory failure not caused by pneumonia?,114,patients,0,1.9.1,"PhysioNet SCRIPT CarpeDiem v1.9.1 page, Methods / Data Description (doi:10.13026/n9xd-6d71)",Page says 704 patients but subtypes sum to 708 (210+67+317+114); confirm with Cathy
+P10,What percent of patients had an unfavorable outcome (discharge to hospice or death)?,45,percent,0.5,1.9.1,"PhysioNet SCRIPT CarpeDiem v1.9.1 page, Methods / Data Description (doi:10.13026/n9xd-6d71)",Published as a whole percent
+P11,How many community-acquired pneumonia (CAP) episodes are there?,153,episodes,0,1.9.1,"PhysioNet SCRIPT CarpeDiem v1.9.1 page, Methods / Data Description (doi:10.13026/n9xd-6d71)","Counts episodes, not patients"
+P12,How many hospital-acquired pneumonia (HAP) episodes are there?,265,episodes,0,1.9.1,"PhysioNet SCRIPT CarpeDiem v1.9.1 page, Methods / Data Description (doi:10.13026/n9xd-6d71)","Counts episodes, not patients"
+P13,How many ventilator-associated pneumonia (VAP) episodes are there?,417,episodes,0,1.9.1,"PhysioNet SCRIPT CarpeDiem v1.9.1 page, Methods / Data Description (doi:10.13026/n9xd-6d71)","Counts episodes, not patients"
+P14,How many pneumonia episodes were adjudicated as cured?,390,episodes,0,1.9.1,"PhysioNet SCRIPT CarpeDiem v1.9.1 page, Methods / Data Description (doi:10.13026/n9xd-6d71)",Cured + indeterminate + not cured = 835 = CAP + HAP + VAP
+P15,How many pneumonia episodes were adjudicated as indeterminate?,168,episodes,0,1.9.1,"PhysioNet SCRIPT CarpeDiem v1.9.1 page, Methods / Data Description (doi:10.13026/n9xd-6d71)",
+P16,How many pneumonia episodes were adjudicated as not cured?,277,episodes,0,1.9.1,"PhysioNet SCRIPT CarpeDiem v1.9.1 page, Methods / Data Description (doi:10.13026/n9xd-6d71)",
