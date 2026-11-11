@@ -32,6 +32,7 @@ from sql_agent.state import FinalResult
 from sql_agent.tools.database import TABLE_NAME
 from forge.agents import make_checker
 from verification.checker_llm import checker_llm
+from verification import demo
 from verification.cross_check import cross_check
 from verification.question_log import log_question
 from verification.weekly_summary import QUESTION_LOG
@@ -232,6 +233,36 @@ def _parse_dataset(request: MountRequest) -> MountedDataset:
     return MountedDataset(cohort, dictionary, parse_dictionary(dictionary))
 
 
+def _checked_query(request: QueryRequest, mounted: MountedDataset, run_sql_agent, checker, *,
+                   task_type: str | None, demo_mode: bool = False) -> QueryResponse:
+    """Runs the independent cross-check, then records the outcome. Shared by real and demo mode."""
+    try:
+        # Every answer is checked by an independent second method before it is shown.
+        result = cross_check(
+            request.question,
+            frame=mounted.frame,
+            dictionary=mounted.dictionary,
+            run_sql_agent=run_sql_agent,
+            checker=checker,
+        )
+    except Exception as exc:
+        return QueryResponse(result=build_error_final_result(
+            question=request.question, error=f"The request could not be completed ({type(exc).__name__}).",
+            task_type=task_type))
+    if demo_mode and result.metadata:
+        result.metadata.assumptions = [*result.metadata.assumptions, demo.DEMO_NOTE]
+    cross = result.metadata.cross_check if result.metadata else None
+    if cross and cross.status == "agreed" and result.metadata.sql:
+        result.metadata.answer_id = _remember_checked_answer(
+            request.question, result.metadata.sql, mounted.frame.columns
+        )
+    try:
+        log_question(QUESTION_LOG, dataset_id=request.dataset_id, question=request.question, result=result)
+    except Exception:  # the history is useful, but never worth losing an answer over
+        logger.warning("QUESTION LOG FAILED")
+    return QueryResponse(result=result)
+
+
 def _query(request: QueryRequest) -> QueryResponse:
     if not DATASET_ID.fullmatch(request.dataset_id):
         raise HTTPException(status_code=422, detail="dataset_id contains unsupported characters")
@@ -241,6 +272,13 @@ def _query(request: QueryRequest) -> QueryResponse:
         raise HTTPException(status_code=404, detail="Dataset is not mounted; upload it again and retry")
 
     task_type = None
+    if demo.is_demo():
+        # Scripted answers through the real checks; no AI service is called.
+        agents = demo.demo_agents(request.question, mounted.frame, mounted.dictionary)
+        if agents is None:
+            return QueryResponse(result=build_error_final_result(question=request.question, error=demo.DEMO_DECLINE))
+        return _checked_query(request, mounted, *agents, task_type="sql_only", demo_mode=True)
+
     model_provider = get_active_model_provider()
     configuration = get_model_selection_status(model_provider)
     if not configuration["configured"]:
@@ -271,24 +309,8 @@ def _query(request: QueryRequest) -> QueryResponse:
                 feedback=feedback,
             ).result
 
-        # Every answer is checked by an independent second method before it is shown.
-        result = cross_check(
-            request.question,
-            frame=mounted.frame,
-            dictionary=mounted.dictionary,
-            run_sql_agent=run_sql_agent,
-            checker=make_checker(checker_llm(model_provider)),
-        )
-        cross = result.metadata.cross_check if result.metadata else None
-        if cross and cross.status == "agreed" and result.metadata.sql:
-            result.metadata.answer_id = _remember_checked_answer(
-                request.question, result.metadata.sql, mounted.frame.columns
-            )
-        try:
-            log_question(QUESTION_LOG, dataset_id=request.dataset_id, question=request.question, result=result)
-        except Exception:  # the history is useful, but never worth losing an answer over
-            logger.warning("QUESTION LOG FAILED")
-        return QueryResponse(result=result)
+        return _checked_query(request, mounted, run_sql_agent, make_checker(checker_llm(model_provider)),
+                              task_type=task_type)
     except Exception as exc:
         logger_message = f"The request could not be completed ({type(exc).__name__})."
         return QueryResponse(

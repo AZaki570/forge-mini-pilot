@@ -27,7 +27,7 @@ def test_log_has_no_answers_or_rows(tmp_path):
     line = json.loads(path.read_text())
     assert set(line) == FIELDS
     assert line["status"] == "success" and line["cross_check"] == "agreed" and line["rounds"] == 1
-    assert "40" not in path.read_text()
+    assert "40" not in json.dumps({key: value for key, value in line.items() if key != "time"})  # the answer was 40
 
 
 def test_query_logs_every_question(mounted, monkeypatch, tmp_path):  # noqa: F811
