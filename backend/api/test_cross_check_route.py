@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 import api.main as main
 from api.main import DataTeamReport, MountedDataset, QueryRequest
-from api.prep import parse_dictionary
+from forge.prep import parse_dictionary
 from sql_agent.state import SQLAgentOutput
 from verification.cross_check import CANNOT_VERIFY
 from verification.test.test_sql_side import VENT_SQL, make_final

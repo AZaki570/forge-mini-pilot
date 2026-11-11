@@ -32,7 +32,7 @@ from forge.agents import make_checker
 from verification.checker_llm import checker_llm
 from verification.cross_check import cross_check
 
-from .prep import (
+from forge.prep import (
     SENTINELS,
     ColumnInfo,
     NUMERIC_TYPES,

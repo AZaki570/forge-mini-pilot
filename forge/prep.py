@@ -1,16 +1,25 @@
-"""Data prep: read the data dictionary, flag odd values in the data, apply the fixes a clinician confirms.
+"""Data prep: read the data dictionary, flag odd values in the data, apply only the fixes a clinician confirms.
 
-Everything here is plain code. No LLM reads or changes patient data.
+Everything here is plain code. No LLM reads or changes patient data. Shared by the forge pipeline and the
+backend API (one copy, so both apply the same checks).
 """
+from __future__ import annotations
+
 import re
 from dataclasses import dataclass, field
 
+import numpy as np
 import pandas as pd
 
 SENTINELS = (999, -999, 9999, -9999, 99999)
-RANGE_PATTERN = re.compile(r"(-?\d+(?:\.\d+)?)\s*-\s*(-?\d+(?:\.\d+)?)")
 NUMERIC_TYPES = {"integer", "numeric"}
 ID_COLUMNS = {"patient_id", "icu_visit_id"}
+# Outliers: only for numeric columns with no dictionary range, enough values, and no negatives. Lab and output
+# values are skewed, so the fence is on a log scale and only on the high side: entry errors (an extra zero,
+# wrong units) are too high, while very low values are often real in ICU patients.
+OUTLIER_IQR_MULTIPLIER = 3
+OUTLIER_MIN_VALUES = 20
+RANGE_PATTERN = re.compile(r"(-?\d+(?:\.\d+)?)\s*-\s*(-?\d+(?:\.\d+)?)")
 
 
 @dataclass
@@ -29,72 +38,108 @@ class Issue:
     id: str
     column: str
     question: str
-    action: str  # "set_missing" or "rename"
+    action: str
     detail: dict = field(default_factory=dict)
 
 
 def parse_dictionary(dictionary: pd.DataFrame) -> dict[str, ColumnInfo]:
-    columns = {}
+    columns: dict[str, ColumnInfo] = {}
     for _, row in dictionary.iterrows():
         info = ColumnInfo(
-            name=row["variable"],
-            level=row["level"],
-            dtype=row["type"],
+            name=str(row["variable"]),
+            level=str(row["level"]),
+            dtype=str(row["type"]),
             units_or_values=str(row["units_or_values"]),
             description=str(row["description"]),
         )
         if info.dtype in NUMERIC_TYPES:
-            range_match = RANGE_PATTERN.search(info.units_or_values)
-            if range_match:
-                info.valid_range = (float(range_match.group(1)), float(range_match.group(2)))
+            match = RANGE_PATTERN.search(info.units_or_values)
+            if match:
+                info.valid_range = (float(match.group(1)), float(match.group(2)))
         elif info.dtype == "categorical":
-            info.allowed_values = [value.strip() for value in info.units_or_values.split(";")]
+            info.allowed_values = [
+                value.strip()
+                for value in info.units_or_values.split(";")
+                if value.strip()
+            ]
         columns[info.name] = info
     return columns
 
 
+def _outlier_issue(name: str, numeric: pd.Series) -> Issue | None:
+    values = numeric.dropna()
+    if len(values) < OUTLIER_MIN_VALUES or values.nunique() < 5 or (values < 0).any():
+        return None
+    logged = np.log1p(values)
+    q1, q3 = logged.quantile(0.25), logged.quantile(0.75)
+    if q3 == q1:
+        return None
+    far = values[logged > q3 + OUTLIER_IQR_MULTIPLIER * (q3 - q1)]
+    if far.empty:
+        return None
+    return Issue(
+        id=f"{name}:outlier",
+        column=name,
+        question=(
+            f'We found {len(far)} values in "{name}" far from the rest (for example {far.max():g}). '
+            "Please check them. Treat them as missing?"
+        ),
+        action="set_missing",
+        detail={"values": sorted(set(far.tolist()))},
+    )
+
+
 def find_issues(df: pd.DataFrame, columns: dict[str, ColumnInfo]) -> list[Issue]:
-    """Flag values a clinician should confirm. Never changes the data."""
-    issues = []
+    issues: list[Issue] = []
     for name, info in columns.items():
         if name not in df.columns:
             continue
         values = df[name]
         if info.dtype in NUMERIC_TYPES:
-            sentinel_count = int(values.isin(SENTINELS).sum())
+            numeric = pd.to_numeric(values, errors="coerce")
+            sentinel_count = int(numeric.isin(SENTINELS).sum())
             if sentinel_count:
                 issues.append(Issue(
                     id=f"{name}:sentinel",
                     column=name,
-                    question=f'We found {sentinel_count} values like 999 in "{name}". '
-                             f"This usually means unknown. Treat as missing?",
+                    question=(
+                        f'We found {sentinel_count} values like 999 in "{name}". '
+                        "This usually means unknown. Treat as missing?"
+                    ),
                     action="set_missing",
                     detail={"values": list(SENTINELS)},
                 ))
             if info.valid_range:
                 low, high = info.valid_range
-                outside = values.notna() & ~values.isin(SENTINELS) & ((values < low) | (values > high))
+                outside = numeric.notna() & ~numeric.isin(SENTINELS) & (
+                    (numeric < low) | (numeric > high)
+                )
                 if outside.any():
                     issues.append(Issue(
                         id=f"{name}:range",
                         column=name,
-                        question=f'We found {int(outside.sum())} values in "{name}" outside '
-                                 f"the expected range {low:g}-{high:g}. Treat as missing?",
+                        question=(
+                            f'We found {int(outside.sum())} values in "{name}" outside '
+                            f"the expected range {low:g}-{high:g}. Treat as missing?"
+                        ),
                         action="set_missing",
                         detail={"outside": (low, high)},
                     ))
+            else:
+                outlier = _outlier_issue(name, numeric[~numeric.isin(SENTINELS)])
+                if outlier:
+                    issues.append(outlier)
         elif info.allowed_values:
-            allowed_by_key = {value.lower(): value for value in info.allowed_values}
-            present = values.dropna().astype(str).unique()
-            for value in present:
+            by_key = {value.casefold(): value for value in info.allowed_values}
+            for value in values.dropna().astype(str).unique():
                 if value in info.allowed_values:
                     continue
-                target = allowed_by_key.get(value.strip().lower())
+                target = by_key.get(value.strip().casefold())
                 if target:
                     issues.append(Issue(
                         id=f"{name}:rename:{value}",
                         column=name,
-                        question=f'"{value}" and "{target}" look like the same thing in "{name}". Combine them?',
+                        question=f'"{value}" and "{target}" look alike in "{name}". Combine them?',
                         action="rename",
                         detail={"from": value, "to": target},
                     ))
@@ -102,31 +147,42 @@ def find_issues(df: pd.DataFrame, columns: dict[str, ColumnInfo]) -> list[Issue]
                     issues.append(Issue(
                         id=f"{name}:unknown:{value}",
                         column=name,
-                        question=f'"{value}" in "{name}" is not one of the expected values '
-                                 f'({", ".join(info.allowed_values)}). Treat as missing?',
+                        question=(
+                            f'"{value}" in "{name}" is not one of the expected values '
+                            f"({', '.join(info.allowed_values)}). Treat as missing?"
+                        ),
                         action="set_missing",
                         detail={"values": [value]},
                     ))
     return issues
 
 
-def apply_fixes(df: pd.DataFrame, issues: list[Issue], accepted_ids: set[str]) -> tuple[pd.DataFrame, list[str]]:
-    """Apply only the confirmed fixes. Returns the cleaned copy and a log of every change."""
+def apply_fixes(
+    df: pd.DataFrame,
+    issues: list[Issue],
+    accepted_ids: set[str],
+) -> tuple[pd.DataFrame, list[str]]:
     cleaned = df.copy()
-    log = []
+    log: list[str] = []
     for issue in issues:
         if issue.id not in accepted_ids:
             continue
         column = cleaned[issue.column]
         if issue.action == "rename":
-            changed = column == issue.detail["from"]
+            changed = column.astype(str) == str(issue.detail["from"])
             cleaned.loc[changed, issue.column] = issue.detail["to"]
+        elif "outside" in issue.detail:
+            numeric = pd.to_numeric(column, errors="coerce")
+            low, high = issue.detail["outside"]
+            changed = numeric.notna() & ~numeric.isin(SENTINELS) & (
+                (numeric < low) | (numeric > high)
+            )
+            cleaned.loc[changed, issue.column] = float("nan")
         else:
-            if "outside" in issue.detail:
-                low, high = issue.detail["outside"]
-                changed = column.notna() & ~column.isin(SENTINELS) & ((column < low) | (column > high))
-            else:
-                changed = column.isin(issue.detail["values"])
-            cleaned.loc[changed, issue.column] = pd.NA if column.dtype == object else float("nan")
+            raw_values = issue.detail.get("values", [])
+            changed = column.isin(raw_values) | pd.to_numeric(
+                column, errors="coerce"
+            ).isin(raw_values)
+            cleaned.loc[changed, issue.column] = float("nan")
         log.append(f"{issue.id}: changed {int(changed.sum())} rows")
     return cleaned, log
