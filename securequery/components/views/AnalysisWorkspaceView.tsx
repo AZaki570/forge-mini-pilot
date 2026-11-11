@@ -6,6 +6,8 @@ import { AnalysisChart, KpiStrip } from "@/components/AnalysisChart";
 import { NoDatasetPlaceholder } from "@/components/NoDatasetPlaceholder";
 import { sendDataTeamReport } from "@/lib/agentClient";
 import { pickChartKind, SUGGESTED_PROMPTS } from "@/lib/queryEngine";
+import { friendlyAgentStatus, PIPELINE_STEPS, pipelineStepIndex } from "@/lib/agentProgressUi";
+import { Check } from "lucide-react";
 import type { AnalysisResult, ChartEngine, ChartKind } from "@/lib/types";
 
 type InspectorTab = "chart" | "table" | "sql" | "method";
@@ -17,6 +19,7 @@ export function AnalysisWorkspaceView() {
     activeDataset,
     agentBusy,
     pendingQuestion,
+    agentProgress,
   } = useDataset();
   const [input, setInput] = useState("");
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("chart");
@@ -63,12 +66,12 @@ export function AnalysisWorkspaceView() {
 
   return (
     <div className="flex h-full min-h-0">
-      <section className="flex w-1/2 min-w-0 flex-col border-r border-[#e5e7eb] bg-[#f3f4f6]">
-        <div className="border-b border-[#e5e7eb] bg-white px-5 py-3">
-          <h2 className="text-[16px] font-semibold text-[#111827]">
+      <section className="flex w-1/2 min-w-0 flex-col border-r border-[#e6e4eb] bg-[#fafafb]">
+        <div className="border-b border-[#e6e4eb] bg-white px-5 py-3">
+          <h2 className="text-[16px] font-semibold text-[#1c1a22]">
             Analysis chat
           </h2>
-          <p className="text-[14px] text-[#6b7280]">
+          <p className="text-[14px] text-[#6b6875]">
             Ask in plain language; answers appear here when the agent finishes.
           </p>
         </div>
@@ -78,9 +81,22 @@ export function AnalysisWorkspaceView() {
           className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4"
         >
           {thread.length === 0 && !pendingQuestion && (
-            <p className="text-center text-[13px] text-[#6b7280]">
-              Ask a question or pick a suggested prompt below.
-            </p>
+            <div className="mx-auto mt-6 flex max-w-md flex-col items-center gap-3 text-center">
+              <ol className="flex flex-wrap items-center justify-center gap-2 text-[13px] text-[#3d3a45]">
+                {["Pick a cohort", "Ask a question", "Verify in the inspector"].map((label, stepIndex) => (
+                  <li key={label} className="flex items-center gap-2">
+                    {stepIndex > 0 && <span aria-hidden className="h-0.5 w-4 bg-[#e4daf2]" />}
+                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#f1ecf8] text-[12px] font-semibold text-[#4e2a84]">
+                      {stepIndex + 1}
+                    </span>
+                    {label}
+                  </li>
+                ))}
+              </ol>
+              <p className="text-[13px] text-[#6b6875]">
+                Ask a question or pick a suggested prompt below.
+              </p>
+            </div>
           )}
 
           {thread.map((msg) => (
@@ -90,20 +106,20 @@ export function AnalysisWorkspaceView() {
           {pendingQuestion && (
             <>
               <UserBubble text={pendingQuestion} />
-              <AssistantLoadingBubble />
+              <AssistantLoadingBubble progress={agentProgress} />
             </>
           )}
         </div>
 
-        <div className="border-t border-[#e5e7eb] bg-white p-3">
-          <div className="mb-2 flex flex-wrap gap-1">
+        <div className="border-t border-[#e6e4eb] bg-white p-3">
+          <div className="mb-2.5 flex flex-wrap gap-1.5">
             {SUGGESTED_PROMPTS.map((p) => (
               <button
                 key={p}
                 type="button"
                 disabled={agentBusy}
                 onClick={() => onSubmit(p)}
-                className="border border-[#e5e7eb] bg-[#f8f9fa] px-2 py-1 text-left text-[11px] text-[#374151] hover:border-[#111827] disabled:opacity-50"
+                className="rounded-full border border-[#e4daf2] bg-[#faf8fd] px-3 py-1.5 text-left text-[13px] text-[#3d3a45] hover:border-[#4e2a84] hover:bg-[#f1ecf8] disabled:opacity-50"
               >
                 {p}
               </button>
@@ -120,14 +136,15 @@ export function AnalysisWorkspaceView() {
               ref={inputRef}
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Natural-language clinical question…"
+              placeholder="Ask a question"
               disabled={agentBusy}
-              className="h-9 flex-1 rounded-md border border-[#e5e7eb] px-3 text-[13px] outline-none focus:border-[#111827] disabled:bg-[#f9fafb]"
+              aria-label="Ask a question"
+              className="h-10 flex-1 rounded-lg border border-[#d4d0dd] px-3 text-[14px] outline-none focus:border-[#4e2a84] disabled:bg-[#fafafb]"
             />
             <button
               type="submit"
               disabled={agentBusy || !input.trim()}
-              className="h-9 rounded-md border border-[#111827] bg-[#111827] px-4 text-[13px] text-white disabled:opacity-50"
+              className="h-10 rounded-lg bg-[#4e2a84] px-[18px] text-[14px] font-semibold text-white hover:bg-[#3b1f66] disabled:opacity-50"
             >
               Send
             </button>
@@ -136,14 +153,14 @@ export function AnalysisWorkspaceView() {
       </section>
 
       <section className="flex w-1/2 min-w-0 flex-col bg-white">
-        <div className="flex items-center justify-between border-b border-[#e5e7eb] px-4 py-2">
-          <h2 className="text-[13px] font-semibold text-[#111827]">
+        <div className="flex items-center justify-between border-b border-[#e6e4eb] px-4 py-2">
+          <h2 className="text-[14px] font-semibold text-[#1c1a22]">
             Verification inspector
           </h2>
           {latest && (
             <div className="flex flex-wrap items-center justify-end gap-2">
               {latest.compatibleCharts.length > 0 && (
-                <div className="flex gap-1" role="group" aria-label="Chart renderer">
+                <div className="flex gap-0.5 rounded-lg bg-[#f3effa] p-0.5" role="group" aria-label="Chart renderer">
                   {([
                     ["echarts", "ECharts"],
                     ["plotly", "Plotly"],
@@ -153,10 +170,10 @@ export function AnalysisWorkspaceView() {
                       type="button"
                       aria-pressed={chartEngine === engine}
                       onClick={() => setChartEngine(engine)}
-                      className={`border px-1.5 py-0.5 text-[10px] hover:border-[#6b7280] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111827] ${
+                      className={`rounded-md px-2.5 py-0.5 text-[11px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4e2a84] ${
                         chartEngine === engine
-                          ? "border-[#111827] bg-[#111827] text-white"
-                          : "border-[#e5e7eb] text-[#374151]"
+                          ? "bg-white font-semibold text-[#4e2a84] shadow-[0_1px_2px_rgba(78,42,132,0.15)]"
+                          : "text-[#55525e]"
                       }`}
                     >
                       {label}
@@ -171,10 +188,10 @@ export function AnalysisWorkspaceView() {
                     type="button"
                     aria-pressed={effectiveChart === k}
                     onClick={() => setChartKind(k)}
-                    className={`border px-1.5 py-0.5 font-mono text-[10px] hover:border-[#6b7280] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111827] ${
+                    className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4e2a84] ${
                       effectiveChart === k
-                        ? "border-[#111827] bg-[#111827] text-white"
-                        : "border-[#e5e7eb] text-[#374151]"
+                        ? "border-[#4e2a84] bg-[#4e2a84] text-white"
+                        : "border-[#e6e4eb] text-[#3d3a45] hover:border-[#c9b8e6]"
                     }`}
                   >
                     {k}
@@ -185,16 +202,18 @@ export function AnalysisWorkspaceView() {
           )}
         </div>
 
-        <div className="flex border-b border-[#e5e7eb]">
+        <div className="flex border-b border-[#e6e4eb]" role="tablist">
           {tabs.map((t) => (
             <button
               key={t.id}
               type="button"
+              role="tab"
+              aria-selected={inspectorTab === t.id}
               onClick={() => setInspectorTab(t.id)}
-              className={`px-4 py-2 text-[12px] ${
+              className={`px-4 py-2.5 text-[13px] ${
                 inspectorTab === t.id
-                  ? "border-b-2 border-[#111827] font-medium text-[#111827]"
-                  : "text-[#6b7280]"
+                  ? "font-semibold text-[#4e2a84] shadow-[inset_0_-2px_0_#4e2a84]"
+                  : "text-[#6b6875] hover:text-[#1c1a22]"
               }`}
             >
               {t.label}
@@ -204,7 +223,7 @@ export function AnalysisWorkspaceView() {
 
         <div className="min-h-0 flex-1 overflow-auto p-4">
           {!latest ? (
-            <p className="text-[13px] text-[#6b7280]">
+            <p className="rounded-xl border border-dashed border-[#e4daf2] bg-[#faf8fd] p-6 text-center text-[13px] text-[#6b6875]">
               Run an analysis to inspect charts, SQL, and methodology.
             </p>
           ) : inspectorTab === "chart" ? (
@@ -216,7 +235,7 @@ export function AnalysisWorkspaceView() {
                   engine={chartEngine}
                 />
               ) : (
-                <p className="flex h-full items-center justify-center text-[13px] text-[#6b7280]">
+                <p className="flex h-full items-center justify-center rounded-xl border border-[#fde68a] bg-[#fffbeb] p-6 text-center text-[13px] text-[#78350f]">
                   {latest.taskType === "sql_only"
                     ? "This request was classified as SQL only. Open the Data Table or SQL Query tab."
                     : "This answer has no chart-ready data. Open the Data Table or SQL Query tab."}
@@ -226,7 +245,7 @@ export function AnalysisWorkspaceView() {
           ) : inspectorTab === "table" ? (
             <SummaryTable result={latest} />
           ) : inspectorTab === "sql" ? (
-            <pre className="overflow-x-auto border border-[#e5e7eb] bg-[#f8f9fa] p-3 font-mono text-[12px] text-[#111827]">
+            <pre className="overflow-x-auto rounded-xl border border-[#e6e4eb] bg-[#1c1a22] p-4 font-mono text-[12.5px] leading-relaxed text-[#ede9fe]">
               {latest.sql}
             </pre>
           ) : (
@@ -241,7 +260,7 @@ export function AnalysisWorkspaceView() {
 function UserBubble({ text }: { text: string }) {
   return (
     <div className="flex justify-end gap-2">
-      <div className="max-w-[min(85%,28rem)] rounded-[1.25rem] rounded-br-md bg-[#111827] px-4 py-2.5 text-[14px] leading-relaxed text-white">
+      <div className="max-w-[min(85%,28rem)] rounded-[1.25rem] rounded-br-md bg-[#4e2a84] px-4 py-2.5 text-[14px] leading-relaxed text-white">
         {text}
       </div>
     </div>
@@ -251,24 +270,10 @@ function UserBubble({ text }: { text: string }) {
 function AgentAvatar() {
   return (
     <div
-      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#111827] text-[10px] font-semibold tracking-tight text-white"
+      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#4e2a84] text-[10px] font-semibold tracking-tight text-white"
       aria-hidden
     >
       AI
-    </div>
-  );
-}
-
-function TypingIndicator() {
-  return (
-    <div className="inline-flex items-center gap-1.5 px-0.5 py-0.5" aria-hidden>
-      {[0, 160, 320].map((delay) => (
-        <span
-          key={delay}
-          className="chat-typing-dot h-2 w-2 rounded-full bg-[#9ca3af]"
-          style={{ animationDelay: `${delay}ms` }}
-        />
-      ))}
     </div>
   );
 }
@@ -284,10 +289,10 @@ function AssistantMessageRow({
     <div className="flex justify-start gap-2.5">
       <AgentAvatar />
       <div className="min-w-0 max-w-[min(90%,32rem)]">
-        <p className="mb-1 pl-1 text-[12px] font-medium text-[#6b7280]">
+        <p className="mb-1 pl-1 text-[12px] font-medium text-[#6b6875]">
           {label}
         </p>
-        <div className="rounded-[1.25rem] rounded-tl-md border border-[#e5e7eb] bg-white px-4 py-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
+        <div className="rounded-[1.25rem] rounded-tl-md border border-[#e6e4eb] bg-white px-4 py-3.5 shadow-[0_1px_2px_rgba(40,20,80,0.05)]">
           {children}
         </div>
       </div>
@@ -295,16 +300,64 @@ function AssistantMessageRow({
   );
 }
 
-function AssistantLoadingBubble() {
+function AssistantLoadingBubble({
+  progress,
+}: {
+  progress: { message: string; phase: string } | null;
+}) {
+  const phase = progress?.phase ?? "start";
+  const current = pipelineStepIndex(phase);
+  const status = progress
+    ? friendlyAgentStatus(progress.message, progress.phase)
+    : "Got it — reviewing your question and cohort context.";
+
   return (
     <div className="flex justify-start gap-2.5">
       <AgentAvatar />
       <div
-        className="rounded-[1.25rem] rounded-tl-md border border-[#e5e7eb] bg-[#f9fafb] px-4 py-2.5 shadow-[0_1px_2px_rgba(0,0,0,0.04)]"
+        className="space-y-3 rounded-[1.25rem] rounded-tl-md border border-[#e6e4eb] bg-white px-4 py-3.5 shadow-[0_1px_2px_rgba(40,20,80,0.05)]"
         role="status"
-        aria-label="Assistant is typing"
+        aria-live="polite"
       >
-        <TypingIndicator />
+        <p className="text-[14px] text-[#3d3a45]">{status}</p>
+        <ol className="flex flex-wrap items-center gap-1.5">
+          {PIPELINE_STEPS.map((step, stepIndex) => {
+            const done = stepIndex < current;
+            const active = stepIndex === current;
+            return (
+              <li key={step.id} className="flex items-center gap-1.5">
+                {stepIndex > 0 && (
+                  <span
+                    aria-hidden
+                    className={`h-0.5 w-4 ${done || active ? "bg-[#15803d]" : "bg-[#e6e4eb]"}`}
+                  />
+                )}
+                <span
+                  className={`flex items-center gap-1.5 text-[13px] ${
+                    done
+                      ? "font-semibold text-[#15803d]"
+                      : active
+                        ? "font-bold text-[#4e2a84]"
+                        : "text-[#6b6875]"
+                  }`}
+                >
+                  <span
+                    className={`flex h-5 w-5 items-center justify-center rounded-full text-[11px] ${
+                      done
+                        ? "bg-[#15803d] text-white"
+                        : active
+                          ? "animate-pulse bg-[#4e2a84] text-white shadow-[0_0_0_4px_#e4daf2]"
+                          : "bg-[#edeaf3] text-[#6b6875]"
+                    }`}
+                  >
+                    {done ? <Check className="h-3 w-3" strokeWidth={3} /> : stepIndex + 1}
+                  </span>
+                  {step.label}
+                </span>
+              </li>
+            );
+          })}
+        </ol>
       </div>
     </div>
   );
@@ -330,10 +383,10 @@ function ChatTurn({
                 <span aria-hidden>✓</span> Checked by two independent methods
               </p>
             ) : null}
-            <h3 className="mb-1.5 text-[15px] font-semibold leading-snug text-[#111827]">
+            <h3 className="mb-1.5 text-[15px] font-semibold leading-snug text-[#1c1a22]">
               {msg.headline}
             </h3>
-            <p className="mb-3 text-[14px] leading-relaxed text-[#374151]">
+            <p className="mb-3 text-[14px] leading-relaxed text-[#3d3a45]">
               {msg.interpretation}
             </p>
             <KpiStrip kpis={msg.kpis} />
@@ -375,15 +428,15 @@ function CannotVerifyCard({
 
   return (
     <div className="space-y-3">
-      <h3 className="text-[15px] font-semibold leading-snug text-[#111827]">
+      <h3 className="text-[15px] font-semibold leading-snug text-[#1c1a22]">
         I couldn&apos;t verify this answer
       </h3>
-      <p className="text-[14px] leading-relaxed text-[#374151]">{msg.interpretation}</p>
+      <p className="text-[14px] leading-relaxed text-[#3d3a45]">{msg.interpretation}</p>
       <div className="flex flex-wrap gap-2">
         <button
           type="button"
           onClick={() => onRephrase(msg.question)}
-          className="h-8 rounded-md border border-[#111827] bg-[#111827] px-3 text-[13px] text-white"
+          className="h-8 rounded-lg bg-[#4e2a84] px-3 text-[13px] font-semibold text-white hover:bg-[#3b1f66]"
         >
           Rephrase
         </button>
@@ -391,7 +444,7 @@ function CannotVerifyCard({
           type="button"
           onClick={onReport}
           disabled={report === "sending" || report === "sent"}
-          className="h-8 rounded-md border border-[#e5e7eb] bg-white px-3 text-[13px] text-[#111827] hover:border-[#111827] disabled:opacity-60"
+          className="h-8 rounded-md border border-[#e5e7eb] bg-white px-3 text-[13px] text-[#1c1a22] hover:border-[#4e2a84] disabled:opacity-60"
         >
           {REPORT_LABEL[report]}
         </button>
@@ -408,22 +461,22 @@ function CannotVerifyCard({
 
 function SummaryTable({ result }: { result: AnalysisResult }) {
   return (
-    <div className="overflow-x-auto border border-[#e5e7eb]">
-      <table className="w-full text-left text-[12px]">
-        <thead className="border-b border-[#e5e7eb] bg-[#f8f9fa]">
+    <div className="overflow-x-auto rounded-xl border border-[#e6e4eb]">
+      <table className="w-full text-left text-[13px]">
+        <thead className="bg-[#f7f6fa]">
           <tr>
             {result.tableColumns.map((c) => (
-              <th key={c} className="px-2 py-1.5 font-medium text-[#374151]">
+              <th key={c} scope="col" className="px-3 py-2 text-[12px] font-semibold text-[#55525e]">
                 {c}
               </th>
             ))}
           </tr>
         </thead>
         <tbody>
-          {result.tableRows.map((row, i) => (
-            <tr key={i} className="border-b border-[#e5e7eb]">
+          {result.tableRows.map((row, rowIndex) => (
+            <tr key={rowIndex} className="border-t border-[#f1eef6] even:bg-[#fbfafd]">
               {result.tableColumns.map((c) => (
-                <td key={c} className="px-2 py-1.5 font-mono text-[#111827]">
+                <td key={c} className="px-3 py-2 tabular-nums text-[#1c1a22]">
                   {String(row[c] ?? "")}
                 </td>
               ))}
@@ -443,11 +496,11 @@ function MethodologyPanel({ result }: { result: AnalysisResult }) {
     ["Variable roles", result.methodology.variableRoles],
   ];
   return (
-    <dl className="space-y-2 border border-[#e5e7eb] p-3">
+    <dl className="divide-y divide-[#f1eef6] rounded-xl border border-[#e6e4eb]">
       {rows.map(([k, v]) => (
-        <div key={k} className="grid grid-cols-[140px_1fr] gap-2 text-[13px]">
-          <dt className="text-[#6b7280]">{k}</dt>
-          <dd className="font-mono text-[#111827]">{v}</dd>
+        <div key={k} className="grid grid-cols-[160px_1fr] gap-3 px-4 py-3 text-[14px]">
+          <dt className="text-[#6b6875]">{k}</dt>
+          <dd className="text-[#1c1a22]">{v}</dd>
         </div>
       ))}
     </dl>

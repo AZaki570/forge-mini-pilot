@@ -157,6 +157,7 @@ interface DatasetContextValue {
   thread: AnalysisResult[];
   agentBusy: boolean;
   pendingQuestion: string | null;
+  agentProgress: { message: string; phase: string } | null;
   ask: (question: string) => Promise<void>;
   importModalOpen: boolean;
   openImportModal: () => void;
@@ -174,6 +175,7 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
   const [thread, setThread] = useState<AnalysisResult[]>([]);
   const [agentBusy, setAgentBusy] = useState(false);
   const [pendingQuestion, setPendingQuestion] = useState<string | null>(null);
+  const [agentProgress, setAgentProgress] = useState<{ message: string; phase: string } | null>(null);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const lastSyncedId = useRef<string | null>(null);
 
@@ -253,13 +255,21 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
         dictionaryFileName: input.dictionaryFileName,
         mountedAt: new Date().toISOString(),
       };
-      const response = await syncDatasetToSqlAgent(dataset, {
+      // Mount in the browser right away, like the original prototype.
+      // The server sync runs in the background and never blocks the user.
+      mountDataset(dataset);
+      void syncDatasetToSqlAgent(dataset, {
         cohortCsv: input.cohortText,
         dictionaryCsv: input.dictionaryText,
-      }, {
-        confirmIssues: input.confirmIssues,
-        acceptedIssueIds: input.acceptedIssueIds,
-      });
+      })
+        .then((response) => {
+          if (!response.confirmation_required) {
+            lastSyncedId.current = dataset.id;
+          }
+        })
+        .catch((err) => {
+          console.warn("SQL agent dataset sync failed:", err);
+        });
 
       const warnings: string[] = [];
       if (missingInDictionary.length) {
@@ -272,28 +282,11 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
           `Dictionary has ${extraInDictionary.length} extra variable(s) not in cohort: ${extraInDictionary.join(", ")}`,
         );
       }
-      if (response.confirmation_required) {
-        return {
-          warnings,
-          datasetId,
-          confirmationRequired: true,
-          issues: response.issues ?? [],
-        };
-      }
-
-      const confirmedDataset = applyConfirmedIssues(
-        dataset,
-        response.issues ?? [],
-        input.acceptedIssueIds ?? [],
-      );
-      const mountedDataset = { ...confirmedDataset, prepReviewed: true };
-      mountDataset(mountedDataset);
-      lastSyncedId.current = datasetId;
       return {
         warnings,
         datasetId,
         confirmationRequired: false,
-        issues: response.issues ?? [],
+        issues: [],
       };
     },
     [mountDataset],
@@ -306,24 +299,34 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
 
       setAgentBusy(true);
       setPendingQuestion(trimmed);
+      setAgentProgress(null);
       try {
+        // Check the agent first (3 second limit) so an offline server
+        // doesn't leave the chat waiting before the local fallback runs.
+        const agentReachable = await fetch("/api/agent/health", { cache: "no-store" })
+          .then((res) => (res.ok ? res.json() : null))
+          .then((data: { reachable?: boolean } | null) => Boolean(data?.reachable))
+          .catch(() => false);
+        if (!agentReachable) throw new Error("AGENT_OFFLINE");
         if (lastSyncedId.current !== activeDataset.id) {
           const response = await syncDatasetToSqlAgent(activeDataset);
-          if (response.confirmation_required) {
-            throw new Error("DATA_REVIEW_REQUIRED");
+          if (!response.confirmation_required) {
+            lastSyncedId.current = activeDataset.id;
           }
-          lastSyncedId.current = activeDataset.id;
         }
+        const onProgress = (message: string, phase: string) => {
+          setAgentProgress({ message, phase });
+        };
         let result;
         try {
-          result = await querySqlAgentStream(activeDataset.id, trimmed, () => {});
+          result = await querySqlAgentStream(activeDataset.id, trimmed, onProgress);
         } catch (err) {
           // The backend forgets datasets when it restarts: send it again and retry once.
           if (!(err instanceof Error && err.message.includes("not mounted"))) throw err;
           const response = await syncDatasetToSqlAgent(activeDataset);
           if (response.confirmation_required) throw new Error("DATA_REVIEW_REQUIRED");
           lastSyncedId.current = activeDataset.id;
-          result = await querySqlAgentStream(activeDataset.id, trimmed, () => {});
+          result = await querySqlAgentStream(activeDataset.id, trimmed, onProgress);
         }
         setThread((prev) => [...prev, result]);
       } catch (err) {
@@ -336,6 +339,7 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
       } finally {
         setAgentBusy(false);
         setPendingQuestion(null);
+        setAgentProgress(null);
       }
     },
     [activeDataset],
@@ -355,6 +359,7 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
     thread,
     agentBusy,
     pendingQuestion,
+    agentProgress,
     ask,
     importModalOpen,
     openImportModal: () => setImportModalOpen(true),

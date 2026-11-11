@@ -1,7 +1,7 @@
 import type { Data, Layout } from "plotly.js";
 import type { AnalysisResult, ChartKind } from "./types";
 
-const COLORS = ["#111827", "#4b5563", "#6b7280", "#9ca3af", "#d1d5db"];
+const COLORS = ["#2A78D6", "#EB6834", "#1BAF7A", "#EDA100", "#E87BA4", "#6250D6", "#9B9A94"];
 
 function numericValue(value: string | number | null | undefined): number | null {
   if (typeof value === "number") return Number.isFinite(value) ? value : null;
@@ -70,7 +70,12 @@ export function buildPlotlyFigure(
           const row = groupRows.find((candidate) => candidate[chartXKey] === x);
           return numericValue(row?.[chartYKey]);
         }),
-        marker: { color: COLORS[index % COLORS.length] },
+        marker: {
+          color:
+            !line && groups.length === 1
+              ? xValues.map((_, valueIndex) => COLORS[valueIndex % COLORS.length])
+              : COLORS[index % COLORS.length],
+        },
       };
       if (line) {
         data.push({
@@ -90,7 +95,7 @@ export function buildPlotlyFigure(
     title,
     paper_bgcolor: "#ffffff",
     plot_bgcolor: "#ffffff",
-    font: { family: "Inter, sans-serif", size: 11, color: "#374151" },
+    font: { family: "Geist, system-ui, sans-serif", size: 11, color: "#3d3a45" },
     margin: { l: 58, r: 18, t: title ? 44 : 20, b: 48 },
     showlegend: groups.length > 1 || effectiveChart === "PIE",
     legend: { orientation: "h", y: -0.2 },

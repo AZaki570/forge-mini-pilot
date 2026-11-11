@@ -13,17 +13,20 @@ export function NoDatasetPlaceholder({
   const { openImportModal } = useDataset();
 
   return (
-    <div className="flex h-full min-h-[320px] flex-col items-center justify-center gap-4 bg-[#f8f9fa] p-8 text-center">
-      <p className="max-w-md text-[16px] font-medium text-[#111827]">{title}</p>
+    <div className="flex h-full min-h-[320px] flex-col items-center justify-center gap-4 bg-[#fafafb] p-8 text-center">
+      <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#f1ecf8] text-[#4e2a84]">
+        <Upload className="h-6 w-6" />
+      </span>
+      <p className="max-w-md text-[20px] font-bold text-[#1c1a22]">{title}</p>
       {description && (
-        <p className="max-w-lg text-[15px] leading-relaxed text-[#6b7280]">
+        <p className="max-w-lg text-[15px] leading-relaxed text-[#55525e]">
           {description}
         </p>
       )}
       <button
         type="button"
         onClick={openImportModal}
-        className="flex h-11 items-center gap-2 border border-[#111827] bg-white px-5 text-[15px] text-[#111827] hover:bg-[#fcfcfc]"
+        className="flex h-11 items-center gap-2 rounded-[10px] bg-[#4e2a84] px-5 text-[15px] font-semibold text-white hover:bg-[#3b1f66]"
       >
         <Upload className="h-4 w-4" />
         Import cohort + dictionary
