@@ -1,64 +1,33 @@
-"""The 12 benchmark questions through the real backend path (SQL workflow, DuckDB, sandbox,
+"""The benchmark questions through the real backend path (SQL workflow, DuckDB, sandbox,
 referee), with scripted LLMs on both sides. No API calls."""
-from pathlib import Path
-from unittest.mock import MagicMock
-
 import pandas as pd
 import pytest
 
-from forge.contracts import AgentReply
-from forge.fakes import BENCHMARK_UNITS
-from sql_agent.agent import ask_agent
-from sql_agent.workflow import build_sql_workflow
-from verification.cross_check import cross_check
-from verification.test.gold_sql import GOLD_SQL, WRONG_Q01
+from verification import benchmark_runner
+from verification.benchmark_runner import BENCHMARK_PATH, DATA_PATH, DICTIONARY_PATH, answer_of, matches_gold
+from verification.gold_sql import GOLD_SQL, WRONG_Q01
 
-ROOT = Path(__file__).resolve().parents[3]
-BENCHMARK = pd.read_csv(ROOT / "benchmark.csv")
+BENCHMARK = pd.read_csv(BENCHMARK_PATH)
 
 
 @pytest.fixture(scope="module")
 def frame():
-    return pd.read_csv(ROOT / "data" / "icu_synthetic_patient_days.csv")
+    return pd.read_csv(DATA_PATH)
 
 
 @pytest.fixture(scope="module")
 def dictionary():
-    return pd.read_csv(ROOT / "data" / "data_dictionary.csv")
-
-
-def gold_checker(row):
-    reply = AgentReply(code=row["gold_code"], unit=BENCHMARK_UNITS[row["id"]],
-                       denominator="patients" if BENCHMARK_UNITS[row["id"]] == "percent" else None)
-
-    def agent(question, brief, feedback):
-        assert question.split("\n\nAnswer shape:")[0] == row["question"]
-        return reply
-    return agent
+    return pd.read_csv(DICTIONARY_PATH)
 
 
 def run_question(row, frame, dictionary, sql_response):
-    generator = MagicMock()
-    generator.invoke.return_value = {"structured_response": sql_response}
-    workflow = build_sql_workflow(generator)
+    gold = benchmark_runner.gold_checker(row)
 
-    def sql_agent(feedback):
-        return ask_agent(workflow, row["question"], dataset=frame, data_dictionary=dictionary,
-                         feedback=feedback).result
+    def checker(question, brief, feedback):
+        assert question.split("\n\nAnswer shape:")[0] == row["question"]  # the checker gets the real question
+        return gold(question, brief, feedback)
 
-    return cross_check(row["question"], frame=frame, dictionary=dictionary, run_sql_agent=sql_agent,
-                       checker=gold_checker(row))
-
-
-def answer_of(result):
-    return next(iter(result.data.rows[0].values()))
-
-
-def matches_gold(answer, gold):
-    try:
-        return abs(float(answer) - float(gold)) <= 0.06
-    except ValueError:
-        return str(answer) == gold
+    return benchmark_runner.run_question(row, frame, dictionary, sql_response, checker=checker)
 
 
 @pytest.mark.parametrize("row", BENCHMARK.to_dict("records"), ids=BENCHMARK["id"].tolist())

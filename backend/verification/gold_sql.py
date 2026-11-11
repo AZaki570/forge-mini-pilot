@@ -1,6 +1,6 @@
-"""Known-correct SQL for the 12 benchmark questions, with what each answer counts.
+"""Known-correct SQL for the benchmark questions, with what each answer counts.
 
-Used to run the benchmark through the backend cross-check without calling an LLM.
+Used by the --fake benchmark score and its tests to run the backend path without calling an LLM.
 """
 from sql_agent.state import SQLResponse
 
