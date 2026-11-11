@@ -24,6 +24,7 @@ from sql_agent.agent import (
     get_model_selection_status,
     set_active_model_provider,
 )
+from sql_agent import examples
 from sql_agent.config import logger
 from sql_agent.result_builder import build_error_final_result
 from sql_agent.state import FinalResult
@@ -316,6 +317,30 @@ def data_team_report(report: DataTeamReport) -> dict[str, bool]:
     with _reports_lock, DATA_TEAM_REPORTS.open("a") as file:
         file.write(json.dumps(line) + "\n")
     return {"saved": True}
+
+
+class Feedback(BaseModel):
+    """A clinician's thumbs up or down on one answer. Never carries result rows."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    question: str = Field(min_length=1, max_length=4_000)
+    sql: str = Field(min_length=1, max_length=20_000)
+    cross_check_status: Literal["agreed", "disagreed", "not_checked"]
+    rating: Literal["up", "down"]
+    note: str | None = Field(default=None, max_length=500)
+
+
+@app.post("/v1/feedback")
+def feedback(item: Feedback) -> dict[str, bool]:
+    if item.rating == "up":
+        if item.cross_check_status != "agreed":
+            # Only answers both checks agreed on may teach the SQL agent.
+            raise HTTPException(status_code=422, detail="Only checked answers can be saved as examples")
+        examples.save(examples.EXAMPLES_PATH, item.question, item.sql)
+        return {"saved": True}
+    reason = "Clinician marked this answer as not right" + (f": {item.note}" if item.note else ".")
+    return data_team_report(DataTeamReport(question=item.question, reason=reason[:500], sql=item.sql))
 
 
 @app.get("/health")

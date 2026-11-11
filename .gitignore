@@ -5,3 +5,4 @@ __pycache__/
 backend/data_team_reports.jsonl
 backend/sql_agent/agent.log
 backend/question_log.jsonl
+backend/verified_examples.jsonl

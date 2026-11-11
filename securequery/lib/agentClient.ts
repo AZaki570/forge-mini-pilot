@@ -230,6 +230,7 @@ export function mapAgentResultToAnalysis(
       .map((sql, index) => `${index === 0 ? "-- Answer query" : "-- Chart data query"}\n${sql}`)
       .join("\n\n") || "-- no sql returned",
     crossCheck,
+    answerSql: meta?.sql ?? null,
     methodology: {
       testName: "SQL agent (LangGraph)",
       testStatistic: meta?.verified ? "executed" : "—",
@@ -272,6 +273,36 @@ export function agentUnavailableResult(question: string): AnalysisResult {
       variableRoles: "—",
     },
   };
+}
+
+/** Thumbs up/down is only offered on answers both checks agreed on. */
+export function canRate(result: AnalysisResult): boolean {
+  return result.crossCheck?.status === "agreed" && Boolean(result.answerSql);
+}
+
+/** Thumbs up saves a verified example; thumbs down goes to the data team. Never sends result rows. */
+export async function sendFeedback(input: {
+  question: string;
+  sql: string;
+  rating: "up" | "down";
+  note?: string | null;
+}): Promise<boolean> {
+  try {
+    const res = await fetch("/api/agent/feedback", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        question: input.question,
+        sql: input.sql,
+        cross_check_status: "agreed",
+        rating: input.rating,
+        note: input.note ?? null,
+      }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
 /** Saves the question, reason and SQL for the data team. Never sends result rows. */

@@ -75,6 +75,8 @@ export interface AnalysisResult {
   tableRows: Record<string, string | number>[];
   sql: string;
   crossCheck?: CrossCheckResult | null;
+  /** The answer's SQL on its own, for saving a verified example. */
+  answerSql?: string | null;
   methodology: {
     testName: string;
     testStatistic: string;

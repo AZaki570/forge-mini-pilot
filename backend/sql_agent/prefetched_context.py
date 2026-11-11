@@ -2,29 +2,12 @@ import json
 import re
 import pandas as pd
 
+from . import examples
+from .text import STOP_WORDS, _tokens  # noqa: F401  (re-exported for callers and tests)
 from .tools.database import TABLE_NAME, read_data, read_data_dictionary
 from .tools.schema import get_data_dictionary, get_schema
 
 MAX_RELEVANT_COLUMNS = 5
-STOP_WORDS = {
-    "a", "an", "and", "are", "as", "at", "by", "for", "from", "how",
-    "in", "is", "it", "many", "of", "on", "or", "the", "to", "was",
-    "were", "what", "which", "with", "patient", "patients", "cohort",
-    "dataset", "average", "avg", "mean", "count", "number", "total",
-    "highest", "lowest", "maximum", "minimum", "compare", "comparison",
-    "distribution", "plot", "chart", "graph", "trend", "show", "values",
-    "value", "rate", "percent", "percentage", "by", "per",
-}
-
-
-def _tokens(text: str) -> set[str]:
-    return {
-        token
-        for token in re.findall(r"[a-z0-9]+", text.casefold())
-        if len(token) > 2 and token not in STOP_WORDS
-    }
-
-
 def _load_schema() -> dict:
     return get_schema.invoke({})
 
@@ -168,6 +151,9 @@ def build_prefetched_context(question: str) -> str:
         },
         "grain_note": _grain_note(),
         "patient_level_columns": _patient_level_columns(),
+        # Questions and SQL a clinician marked helpful after both checks agreed. The independent
+        # checker never sees these, so it stays independent.
+        "verified_examples": examples.relevant(examples.EXAMPLES_PATH, question),
     }
 
     return (

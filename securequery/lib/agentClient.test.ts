@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentUnavailableResult, mapAgentResultToAnalysis, type FinalResultPayload } from "./agentClient";
+import { agentUnavailableResult, canRate, mapAgentResultToAnalysis, type FinalResultPayload } from "./agentClient";
 
 function result(
   overrides: Partial<FinalResultPayload> = {},
@@ -117,5 +117,25 @@ describe("agentUnavailableResult", () => {
     expect(shown.compatibleCharts).toEqual([]);
     expect(shown.kpis.every((kpi) => kpi.value === "—")).toBe(true);
     expect(shown.crossCheck?.status).toBe("not_checked");
+  });
+});
+
+
+describe("rating answers", () => {
+  const withCheck = (status: "agreed" | "disagreed" | "not_checked") =>
+    mapAgentResultToAnalysis(
+      result({ metadata: { sql: "SELECT 1", verified: true, cross_check: { status, reason: null, rounds: 1 } } }),
+      "q",
+    );
+
+  it("offers thumbs only on answers both checks agreed on", () => {
+    expect(canRate(withCheck("agreed"))).toBe(true);
+    expect(canRate(withCheck("disagreed"))).toBe(false);
+    expect(canRate(withCheck("not_checked"))).toBe(false);
+    expect(canRate(agentUnavailableResult("q"))).toBe(false);
+  });
+
+  it("keeps the plain answer SQL for saving an example", () => {
+    expect(withCheck("agreed").answerSql).toBe("SELECT 1");
   });
 });

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useDataset } from "@/context/DatasetProvider";
 import { AnalysisChart, KpiStrip } from "@/components/AnalysisChart";
 import { NoDatasetPlaceholder } from "@/components/NoDatasetPlaceholder";
-import { sendDataTeamReport } from "@/lib/agentClient";
+import { canRate, sendDataTeamReport, sendFeedback } from "@/lib/agentClient";
 import { pickChartKind, SUGGESTED_PROMPTS } from "@/lib/queryEngine";
 import { friendlyAgentStatus, PIPELINE_STEPS, pipelineStepIndex } from "@/lib/agentProgressUi";
 import { Check } from "lucide-react";
@@ -390,9 +390,58 @@ function ChatTurn({
               {msg.interpretation}
             </p>
             <KpiStrip kpis={msg.kpis} />
+            {canRate(msg) ? <RateAnswer msg={msg} /> : null}
           </>
         )}
       </AssistantMessageRow>
+    </div>
+  );
+}
+
+type RatingState = "idle" | "sending" | "up" | "down" | "failed";
+
+const RATING_MESSAGE: Record<RatingState, string> = {
+  idle: "Was this answer right?",
+  sending: "Saving…",
+  up: "Thanks. Saved as an example for similar questions.",
+  down: "Thanks. Sent to the data team.",
+  failed: "Couldn't save. Try again.",
+};
+
+/** Thumbs on a checked answer: up teaches the SQL agent, down goes to the data team. */
+function RateAnswer({ msg }: { msg: AnalysisResult }) {
+  const [rating, setRating] = useState<RatingState>("idle");
+  const done = rating === "up" || rating === "down";
+
+  const rate = async (choice: "up" | "down") => {
+    setRating("sending");
+    const saved = await sendFeedback({ question: msg.question, sql: msg.answerSql ?? "", rating: choice });
+    setRating(saved ? choice : "failed");
+  };
+
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-2 text-[12px] text-[#3d3a45]">
+      <span>{RATING_MESSAGE[rating]}</span>
+      {done ? null : (
+        <>
+          <button
+            type="button"
+            onClick={() => rate("up")}
+            disabled={rating === "sending"}
+            className="h-7 rounded-lg border border-[#e5e7eb] bg-white px-2.5 hover:border-[#4e2a84] disabled:opacity-60"
+          >
+            👍 Helpful
+          </button>
+          <button
+            type="button"
+            onClick={() => rate("down")}
+            disabled={rating === "sending"}
+            className="h-7 rounded-lg border border-[#e5e7eb] bg-white px-2.5 hover:border-[#4e2a84] disabled:opacity-60"
+          >
+            👎 Not right
+          </button>
+        </>
+      )}
     </div>
   );
 }
