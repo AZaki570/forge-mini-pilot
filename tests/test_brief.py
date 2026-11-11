@@ -49,18 +49,21 @@ def test_brief_for_one_row_per_patient_data(df, columns):
     assert "Never count rows as patients" not in brief
 
 
-def test_level_groups_split_patient_and_day(columns):
+def test_level_groups_split_patient_visit_and_day(columns):
     groups = level_groups(columns)
     assert "age_years" in groups["patient"]
-    assert "in_hospital_death" in groups["patient"]  # Visit level counts as patient-level
+    assert "in_hospital_death" in groups["visit"]  # one value per ICU stay, not per patient
+    assert "icu_length_of_stay_days" in groups["visit"]
     assert "lowest_gcs" in groups["day"]
     assert groups["patient"] == sorted(groups["patient"])
-    assert not set(groups["patient"]) & set(groups["day"])
+    assert not set(groups["patient"]) & set(groups["visit"])
+    assert not (set(groups["patient"]) | set(groups["visit"])) & set(groups["day"])
 
 
 def test_brief_lists_patient_level_columns(df, columns):
     brief = build_brief(df, columns)
     assert "PATIENT-LEVEL COLUMNS (same on every row of a patient; deduplicate by patient_id before averaging):" in brief
+    assert "VISIT-LEVEL COLUMNS (same on every row of an ICU stay; deduplicate by icu_visit_id before averaging):" in brief
     assert "DAY-LEVEL COLUMNS (one value per ICU day):" in brief
 
 

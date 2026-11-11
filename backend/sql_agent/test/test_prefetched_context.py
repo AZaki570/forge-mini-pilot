@@ -121,6 +121,20 @@ def test_payload_lists_patient_level_columns():
     payload = _payload(build_prefetched_context("average age of ventilated patients"))
     assert "age_years" in payload["patient_level_columns"]
     assert "lowest_gcs" not in payload["patient_level_columns"]
+    assert "icu_length_of_stay_days" in payload["visit_level_columns"]
+    assert "icu_length_of_stay_days" not in payload["patient_level_columns"]
+
+
+def test_level_lists_only_name_columns_in_the_data():
+    import pandas as pd
+    from sql_agent.tools.database import DATA_DESCRIPTION_PATH, DB_PATH, use_dataset
+
+    dictionary = pd.read_csv(DATA_DESCRIPTION_PATH)
+    extra = pd.DataFrame([{"variable": "not_in_data", "level": "Patient", "type": "integer",
+                           "units_or_values": "", "description": "x", "pct_missing": 0}])
+    with use_dataset(pd.read_csv(DB_PATH), pd.concat([dictionary, extra], ignore_index=True)):
+        payload = _payload(build_prefetched_context("average age"))
+    assert "not_in_data" not in payload["patient_level_columns"]
 
 
 def test_payload_includes_notes_when_configured(tmp_path, monkeypatch):

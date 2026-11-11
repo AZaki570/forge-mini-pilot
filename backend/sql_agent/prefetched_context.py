@@ -103,14 +103,14 @@ def _grain_note() -> str:
             "question is about patient-days.")
 
 
-def _patient_level_columns() -> list[str]:
-    """Columns that repeat on every row of a patient: deduplicate before averaging them."""
+def _level_columns(level: str) -> list[str]:
+    """Data columns the dictionary puts at one level ("patient" or "visit"): deduplicate before averaging."""
     dictionary = read_data_dictionary()
     if not {"variable", "level"} <= set(dictionary.columns):
         return []
-    levels = dictionary["level"].astype(str).str.lower()
-    names = dictionary.loc[levels.isin(["patient", "visit"]), "variable"].astype(str)
-    return sorted(set(names) - {"patient_id", "icu_visit_id"})
+    in_level = dictionary["level"].astype(str).str.lower() == level
+    names = set(dictionary.loc[in_level, "variable"].astype(str)) & set(read_data().columns)
+    return sorted(names - {"patient_id", "icu_visit_id"})
 
 
 def build_prefetched_context(question: str) -> str:
@@ -152,7 +152,8 @@ def build_prefetched_context(question: str) -> str:
             "columns": relevant_entries,
         },
         "grain_note": _grain_note(),
-        "patient_level_columns": _patient_level_columns(),
+        "patient_level_columns": _level_columns("patient"),  # deduplicate by patient_id
+        "visit_level_columns": _level_columns("visit"),  # one per ICU stay: deduplicate by icu_visit_id
         # Questions and SQL a clinician marked helpful after both checks agreed. The independent
         # checker never sees these, so it stays independent.
         "verified_examples": examples.relevant(

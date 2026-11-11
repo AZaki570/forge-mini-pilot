@@ -7,7 +7,7 @@ from forge.prep import ColumnInfo, ID_COLUMNS
 COUNTING_RULES = """COUNTING RULES
 - "How many patients" means count each patient once (nunique of patient_id, or group by patient_id first).
 - Only count rows when the question is explicitly about days or patient-days.
-- Patient-level averages and percentages: deduplicate by patient_id first. Never average repeated rows.
+- Patient-level averages and percentages: deduplicate by patient_id first. Visit-level ones (outcomes, length of stay): deduplicate by icu_visit_id. Never average repeated rows.
 - "At any point" / "ever" means any day of the stay. "On day N" means icu_day == N.
 - Blank values mean the test was not drawn. Never fill them with 0. Pandas mean/median skip them; state how many were excluded if it matters.
 - "How many ICU stays" means count distinct icu_visit_id. A patient readmitted to the ICU has several stays.
@@ -38,6 +38,8 @@ def build_brief(df: pd.DataFrame, columns: dict[str, ColumnInfo]) -> str:
     levels = (
         "PATIENT-LEVEL COLUMNS (same on every row of a patient; deduplicate by patient_id before averaging): "
         + ", ".join(groups["patient"])
+        + "\nVISIT-LEVEL COLUMNS (same on every row of an ICU stay; deduplicate by icu_visit_id before averaging): "
+        + ", ".join(groups["visit"])
         + "\nDAY-LEVEL COLUMNS (one value per ICU day): " + ", ".join(groups["day"])
     )
     notes = dataset_notes()
@@ -46,11 +48,14 @@ def build_brief(df: pd.DataFrame, columns: dict[str, ColumnInfo]) -> str:
 
 
 def level_groups(columns: dict[str, ColumnInfo]) -> dict[str, list[str]]:
-    """Patient-level (dictionary level Patient or Visit) vs day-level (level Day) columns, ID columns left out."""
-    patient = sorted(name for name, info in columns.items()
-                     if info.level.lower() in ("patient", "visit") and name not in ID_COLUMNS)
-    day = sorted(name for name, info in columns.items() if info.level.lower() == "day")
-    return {"patient": patient, "day": day}
+    """Columns by dictionary level, ID columns left out: "patient" (one value per patient),
+    "visit" (one value per ICU stay; a readmitted patient has several) and "day"."""
+    groups = {"patient": [], "visit": [], "day": []}
+    for name, info in columns.items():
+        level = info.level.lower()
+        if level in groups and name not in ID_COLUMNS:
+            groups[level].append(name)
+    return {level: sorted(names) for level, names in groups.items()}
 
 
 def _grain_rule(df: pd.DataFrame, columns: dict[str, ColumnInfo]) -> str:
