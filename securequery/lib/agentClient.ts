@@ -36,6 +36,7 @@ export interface FinalResultPayload {
     assumptions?: string[];
     verified?: boolean;
     cross_check?: CrossCheckResult | null;
+    answer_id?: string | null;
   } | null;
   error?: string | null;
   clarification_question?: string | null;
@@ -231,6 +232,7 @@ export function mapAgentResultToAnalysis(
       .join("\n\n") || "-- no sql returned",
     crossCheck,
     answerSql: meta?.sql ?? null,
+    answerId: meta?.answer_id ?? null,
     methodology: {
       testName: "SQL agent (LangGraph)",
       testStatistic: meta?.verified ? "executed" : "—",
@@ -275,15 +277,17 @@ export function agentUnavailableResult(question: string): AnalysisResult {
   };
 }
 
-/** Thumbs up/down is only offered on answers both checks agreed on. */
+/** Thumbs up/down is only offered on answers both checks agreed on (the server gave them an id). */
 export function canRate(result: AnalysisResult): boolean {
-  return result.crossCheck?.status === "agreed" && Boolean(result.answerSql);
+  return result.crossCheck?.status === "agreed" && Boolean(result.answerId);
 }
 
-/** Thumbs up saves a verified example; thumbs down goes to the data team. Never sends result rows. */
+/**
+ * Thumbs up saves a verified example; thumbs down goes to the data team.
+ * Sends only the server's answer id: the server decides what was checked.
+ */
 export async function sendFeedback(input: {
-  question: string;
-  sql: string;
+  answerId: string;
   rating: "up" | "down";
   note?: string | null;
 }): Promise<boolean> {
@@ -291,13 +295,7 @@ export async function sendFeedback(input: {
     const res = await fetch("/api/agent/feedback", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        question: input.question,
-        sql: input.sql,
-        cross_check_status: "agreed",
-        rating: input.rating,
-        note: input.note ?? null,
-      }),
+      body: JSON.stringify({ answer_id: input.answerId, rating: input.rating, note: input.note ?? null }),
     });
     return res.ok;
   } catch {

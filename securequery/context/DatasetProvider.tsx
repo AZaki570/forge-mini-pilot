@@ -16,6 +16,7 @@ import {
   validateDictionaryAgainstColumns,
 } from "@/lib/dataDictionary";
 import { syncDatasetToSqlAgent } from "@/lib/datasetAgentSync";
+import { decideImport } from "@/lib/importFlow";
 import type { AnalysisResult, Dataset, NavView, PrepIssue } from "@/lib/types";
 import { agentUnavailableResult, querySqlAgentStream } from "@/lib/agentClient";
 
@@ -255,21 +256,16 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
         dictionaryFileName: input.dictionaryFileName,
         mountedAt: new Date().toISOString(),
       };
-      // Mount in the browser right away, like the original prototype.
-      // The server sync runs in the background and never blocks the user.
-      mountDataset(dataset);
-      void syncDatasetToSqlAgent(dataset, {
+      // Wait for the backend's data checks: flagged values must be reviewed by the
+      // clinician before the dataset can be queried. Clean data mounts straight away.
+      const response = await syncDatasetToSqlAgent(dataset, {
         cohortCsv: input.cohortText,
         dictionaryCsv: input.dictionaryText,
-      })
-        .then((response) => {
-          if (!response.confirmation_required) {
-            lastSyncedId.current = dataset.id;
-          }
-        })
-        .catch((err) => {
-          console.warn("SQL agent dataset sync failed:", err);
-        });
+      }, {
+        confirmIssues: input.confirmIssues,
+        acceptedIssueIds: input.acceptedIssueIds,
+      });
+      const decision = decideImport(response);
 
       const warnings: string[] = [];
       if (missingInDictionary.length) {
@@ -282,12 +278,17 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
           `Dictionary has ${extraInDictionary.length} extra variable(s) not in cohort: ${extraInDictionary.join(", ")}`,
         );
       }
-      return {
-        warnings,
-        datasetId,
-        confirmationRequired: false,
-        issues: [],
-      };
+      if (!decision.mount) {
+        return { warnings, datasetId, confirmationRequired: true, issues: decision.issues };
+      }
+      const confirmedDataset = applyConfirmedIssues(
+        dataset,
+        decision.issues,
+        input.acceptedIssueIds ?? [],
+      );
+      mountDataset({ ...confirmedDataset, prepReviewed: true });
+      lastSyncedId.current = datasetId;
+      return { warnings, datasetId, confirmationRequired: false, issues: decision.issues };
     },
     [mountDataset],
   );
@@ -302,7 +303,7 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
       setAgentProgress(null);
       try {
         // Check the agent first (3 second limit) so an offline server
-        // doesn't leave the chat waiting before the local fallback runs.
+        // doesn't leave the chat waiting before the no-answer card is shown.
         const agentReachable = await fetch("/api/agent/health", { cache: "no-store" })
           .then((res) => (res.ok ? res.json() : null))
           .then((data: { reachable?: boolean } | null) => Boolean(data?.reachable))

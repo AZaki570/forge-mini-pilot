@@ -5,6 +5,7 @@ import csv
 import json
 import re
 import threading
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from io import StringIO
@@ -278,6 +279,11 @@ def _query(request: QueryRequest) -> QueryResponse:
             run_sql_agent=run_sql_agent,
             checker=make_checker(checker_llm(model_provider)),
         )
+        cross = result.metadata.cross_check if result.metadata else None
+        if cross and cross.status == "agreed" and result.metadata.sql:
+            result.metadata.answer_id = _remember_checked_answer(
+                request.question, result.metadata.sql, mounted.frame.columns
+            )
         try:
             log_question(QUESTION_LOG, dataset_id=request.dataset_id, question=request.question, result=result)
         except Exception:  # the history is useful, but never worth losing an answer over
@@ -319,28 +325,43 @@ def data_team_report(report: DataTeamReport) -> dict[str, bool]:
     return {"saved": True}
 
 
+# Answers both checks agreed on, kept on the server so a thumbs-up can't save anything else.
+MAX_CHECKED_ANSWERS = 1_000
+_checked_answers: dict[str, dict[str, str]] = {}
+_checked_lock = threading.Lock()
+
+
+def _remember_checked_answer(question: str, sql: str, columns) -> str:
+    answer_id = uuid.uuid4().hex
+    with _checked_lock:
+        _checked_answers[answer_id] = {"question": question, "sql": sql, "schema": examples.schema_key(columns)}
+        while len(_checked_answers) > MAX_CHECKED_ANSWERS:
+            _checked_answers.pop(next(iter(_checked_answers)))
+    return answer_id
+
+
 class Feedback(BaseModel):
-    """A clinician's thumbs up or down on one answer. Never carries result rows."""
+    """A clinician's thumbs up or down on one checked answer, named by its server-side id."""
 
     model_config = ConfigDict(extra="forbid")
 
-    question: str = Field(min_length=1, max_length=4_000)
-    sql: str = Field(min_length=1, max_length=20_000)
-    cross_check_status: Literal["agreed", "disagreed", "not_checked"]
+    answer_id: str = Field(min_length=1, max_length=64)
     rating: Literal["up", "down"]
     note: str | None = Field(default=None, max_length=500)
 
 
 @app.post("/v1/feedback")
 def feedback(item: Feedback) -> dict[str, bool]:
+    with _checked_lock:
+        answer = _checked_answers.get(item.answer_id)
+    if answer is None:
+        raise HTTPException(status_code=422, detail="Only answers both checks agreed on can be rated")
     if item.rating == "up":
-        if item.cross_check_status != "agreed":
-            # Only answers both checks agreed on may teach the SQL agent.
-            raise HTTPException(status_code=422, detail="Only checked answers can be saved as examples")
-        examples.save(examples.EXAMPLES_PATH, item.question, item.sql)
+        if not examples.save(examples.EXAMPLES_PATH, answer["question"], answer["sql"], answer["schema"]):
+            raise HTTPException(status_code=422, detail="This answer can't be saved as an example")
         return {"saved": True}
     reason = "Clinician marked this answer as not right" + (f": {item.note}" if item.note else ".")
-    return data_team_report(DataTeamReport(question=item.question, reason=reason[:500], sql=item.sql))
+    return data_team_report(DataTeamReport(question=answer["question"], reason=reason[:500], sql=answer["sql"]))
 
 
 @app.get("/health")

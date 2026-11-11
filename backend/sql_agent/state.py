@@ -65,6 +65,8 @@ class QueryMetadata(BaseModel):
     key_columns: list[str] = Field(default_factory=list)
     n_column: str | None = None
     cross_check: CrossCheck | None = None
+    # Server-side id of an answer both checks agreed on; the only way to save it as an example.
+    answer_id: str | None = None
 
 
 class FinalResult(BaseModel):

@@ -124,7 +124,10 @@ describe("agentUnavailableResult", () => {
 describe("rating answers", () => {
   const withCheck = (status: "agreed" | "disagreed" | "not_checked") =>
     mapAgentResultToAnalysis(
-      result({ metadata: { sql: "SELECT 1", verified: true, cross_check: { status, reason: null, rounds: 1 } } }),
+      result({
+        metadata: { sql: "SELECT 1", verified: true, answer_id: status === "agreed" ? "abc123" : null,
+          cross_check: { status, reason: null, rounds: 1 } },
+      }),
       "q",
     );
 
@@ -135,7 +138,15 @@ describe("rating answers", () => {
     expect(canRate(agentUnavailableResult("q"))).toBe(false);
   });
 
-  it("keeps the plain answer SQL for saving an example", () => {
-    expect(withCheck("agreed").answerSql).toBe("SELECT 1");
+  it("keeps the server's answer id for rating", () => {
+    expect(withCheck("agreed").answerId).toBe("abc123");
+  });
+
+  it("offers no thumbs when the server gave no answer id", () => {
+    const noId = mapAgentResultToAnalysis(
+      result({ metadata: { sql: "SELECT 1", verified: true, cross_check: { status: "agreed", reason: null, rounds: 1 } } }),
+      "q",
+    );
+    expect(canRate(noId)).toBe(false);
   });
 });

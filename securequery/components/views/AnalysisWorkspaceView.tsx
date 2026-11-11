@@ -415,7 +415,7 @@ function RateAnswer({ msg }: { msg: AnalysisResult }) {
 
   const rate = async (choice: "up" | "down") => {
     setRating("sending");
-    const saved = await sendFeedback({ question: msg.question, sql: msg.answerSql ?? "", rating: choice });
+    const saved = await sendFeedback({ answerId: msg.answerId ?? "", rating: choice });
     setRating(saved ? choice : "failed");
   };
 

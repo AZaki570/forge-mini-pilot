@@ -77,6 +77,8 @@ export interface AnalysisResult {
   crossCheck?: CrossCheckResult | null;
   /** The answer's SQL on its own, for saving a verified example. */
   answerSql?: string | null;
+  /** Server-side id of an answer both checks agreed on; needed to rate it. */
+  answerId?: string | null;
   methodology: {
     testName: string;
     testStatistic: string;
