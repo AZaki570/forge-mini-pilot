@@ -2,25 +2,25 @@
 
 :root {
   --background: #ffffff;
-  --foreground: #111827;
+  --foreground: #1c1a22;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-plex-sans);
+  --font-mono: var(--font-plex-mono);
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: var(--font-geist-sans), system-ui, sans-serif;
+  font-family: var(--font-plex-sans), system-ui, sans-serif;
   font-size: 15px;
 }
 
 .font-mono {
-  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-family: var(--font-plex-mono), ui-monospace, monospace;
 }
 
 @keyframes chat-typing-dot {
@@ -38,4 +38,85 @@ body {
 
 .chat-typing-dot {
   animation: chat-typing-dot 1.2s ease-in-out infinite;
+}
+
+::placeholder {
+  color: #6b6875;
+  opacity: 1;
+}
+
+button:not(:disabled),
+[role="button"],
+[role="tab"],
+select {
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-typing-dot,
+  .animate-pulse {
+    animation: none;
+  }
+}
+
+:focus-visible {
+  outline: 2px solid #4e2a84;
+  outline-offset: 2px;
+}
+
+button,
+a,
+select,
+[role="button"],
+[role="tab"] {
+  touch-action: manipulation;
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+
+::selection {
+  background: #e6e4eb;
+  color: #1c1a22;
+}
+
+input,
+select,
+textarea {
+  caret-color: #4e2a84;
+  accent-color: #4e2a84;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #d4d0dd transparent;
+}
+
+td,
+th {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes insight-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.insight-in {
+  animation: insight-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .insight-in {
+    animation: none;
+  }
 }

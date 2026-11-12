@@ -8,6 +8,7 @@ import {
   pearsonCorrelation,
   welchTTest,
 } from "./stats";
+import { pickRecommendedCharts } from "./chartRecommendations";
 import type { AnalysisResult, ChartKind, Dataset, KpiCell } from "./types";
 
 export const SUGGESTED_PROMPTS = [
@@ -32,7 +33,24 @@ function kpis(cells: [KpiCell, KpiCell, KpiCell, KpiCell]): AnalysisResult["kpis
   return cells;
 }
 
-export function runDeterministicQuery(
+/** Re-rank the chart kinds from the result's own shape instead of a fixed default. */
+function withBestChart(result: AnalysisResult): AnalysisResult {
+  const ranked = pickRecommendedCharts({
+    primaryKind: result.chartKind,
+    chartData: result.chartData,
+    chartXKey: result.chartXKey,
+    chartYKey: result.chartYKey,
+    chartSeriesKey: result.chartSeriesKey,
+  });
+  if (ranked.length === 0) return result;
+  return { ...result, chartKind: ranked[0]!, compatibleCharts: ranked };
+}
+
+export function runDeterministicQuery(dataset: Dataset, question: string): AnalysisResult {
+  return withBestChart(runQuery(dataset, question));
+}
+
+function runQuery(
   dataset: Dataset,
   question: string,
 ): AnalysisResult {
@@ -316,7 +334,7 @@ function fallbackQuery(dataset: Dataset, question: string, id: string): Analysis
 }
 
 export function pickChartKind(
-  result: AnalysisResult,
+  result: Pick<AnalysisResult, "compatibleCharts" | "chartKind">,
   selected: ChartKind,
 ): ChartKind {
   if (result.compatibleCharts.includes(selected)) return selected;

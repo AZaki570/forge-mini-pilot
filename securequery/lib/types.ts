@@ -4,9 +4,22 @@ export type NavView =
   | "workspace"
   | "datasets"
   | "insights"
-  | "dictionary";
+  | "dictionary"
+  | "sandbox"
+  | "patient";
 
-export type ChartKind = "BAR" | "LINE" | "PIE" | "SCATTER";
+export type ChartKind =
+  | "BAR"
+  | "LINE"
+  | "AREA"
+  | "PIE"
+  | "DONUT"
+  | "SCATTER"
+  | "STACKED_BAR"
+  | "HORIZONTAL_BAR"
+  | "HEATMAP"
+  | "KAPLAN_MEIER"
+  | "FOREST";
 export type ChartEngine = "echarts" | "plotly";
 
 export interface ColumnMeta {
@@ -32,6 +45,8 @@ export interface Dataset {
   mountedAt: string;
   /** Whether the user reviewed any suggested data fixes for this cohort. */
   prepReviewed?: boolean;
+  /** Kept in this browser (IndexedDB) across visits. Off by default; the rows are stored unencrypted. */
+  remember?: boolean;
 }
 
 export interface PrepIssue {
@@ -48,6 +63,29 @@ export interface KpiCell {
   sub?: string;
 }
 
+/** One chart panel; `AnalysisResult` may include several when the agent suggests multiple views. */
+export interface ChartViewSpec {
+  chartKind: ChartKind;
+  compatibleCharts: ChartKind[];
+  chartXKey: string;
+  chartYKey: string;
+  chartSeriesKey?: string;
+  chartLowerKey?: string;
+  chartUpperKey?: string;
+  chartReferenceValue?: number;
+  chartLogScale?: boolean;
+  chartXLabel?: string;
+  chartYLabel?: string;
+  chartTitle?: string;
+  chartDescription?: string;
+  /** Standalone Plotly script for the kind in `pythonKind` (backend-generated). */
+  pythonCode?: string;
+  pythonCodeSeaborn?: string;
+  pythonKind?: ChartKind;
+  /** Backend chart spec, sent back (never code) when the Python tab runs the chart. */
+  presentationSpec?: Record<string, unknown>;
+}
+
 export interface AnalysisResult {
   id: string;
   question: string;
@@ -59,11 +97,21 @@ export interface AnalysisResult {
   chartXKey: string;
   chartYKey: string;
   chartSeriesKey?: string;
+  chartLowerKey?: string;
+  chartUpperKey?: string;
+  chartReferenceValue?: number;
+  chartLogScale?: boolean;
   chartXLabel?: string;
   chartYLabel?: string;
   chartTitle?: string;
   chartDescription?: string;
-  taskType?: "sql_only" | "visualization_only" | "both";
+  pythonCode?: string;
+  pythonCodeSeaborn?: string;
+  pythonKind?: ChartKind;
+  presentationSpec?: Record<string, unknown>;
+  /** When set, inspector shows one chart per entry (same `chartData` as the parent). */
+  chartViews?: ChartViewSpec[];
+  taskType?: "both";
   tableColumns: string[];
   tableRows: Record<string, string | number>[];
   sql: string;

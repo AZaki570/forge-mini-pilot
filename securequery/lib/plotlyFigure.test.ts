@@ -82,4 +82,90 @@ describe("buildPlotlyFigure", () => {
     });
     expect(scatter.layout.xaxis).toMatchObject({ type: "linear" });
   });
+
+  it("builds a heatmap matrix without replacing missing cells with zero", () => {
+    const figure = buildPlotlyFigure(
+      analysis([
+        { day: "1", count: 2, unit: "A" },
+        { day: "2", count: 3, unit: "A" },
+        { day: "1", count: 5, unit: "B" },
+      ]),
+      "HEATMAP",
+    );
+
+    expect(figure.data[0]).toMatchObject({
+      type: "heatmap",
+      x: ["1", "2"],
+      y: ["A", "B"],
+      z: [[2, 3], [5, null]],
+    });
+  });
+
+  it("renders grouped Kaplan–Meier curves as confidence-banded steps", () => {
+    const figure = buildPlotlyFigure(
+      analysis(
+        [
+          { time: 0, survival: 1, group: "A", low: 1, high: 1 },
+          { time: 10, survival: 0.9, group: "A", low: 0.8, high: 0.97 },
+          { time: 0, survival: 1, group: "B", low: 1, high: 1 },
+          { time: 10, survival: 0.8, group: "B", low: 0.68, high: 0.89 },
+        ],
+        {
+          chartKind: "KAPLAN_MEIER",
+          chartXKey: "time",
+          chartYKey: "survival",
+          chartSeriesKey: "group",
+          chartLowerKey: "low",
+          chartUpperKey: "high",
+        },
+      ),
+      "KAPLAN_MEIER",
+    );
+
+    expect(figure.data).toHaveLength(6);
+    expect(figure.data[1]).toMatchObject({ type: "scatter", fill: "tonexty", x: [0, 10] });
+    expect(figure.data[2]).toMatchObject({ type: "scatter", mode: "lines", x: [0, 10], y: [1, 0.9] });
+    expect(figure.layout.yaxis).toMatchObject({ range: [0, 1], tickformat: ".0%" });
+  });
+
+  it("renders forest estimates with asymmetric intervals and a null line", () => {
+    const figure = buildPlotlyFigure(
+      analysis(
+        [
+          { estimate: 1.8, subgroup: "Older", low: 1.2, high: 2.6 },
+          { estimate: 0.7, subgroup: "Younger", low: 0.4, high: 0.9 },
+        ],
+        {
+          chartKind: "FOREST",
+          chartXKey: "estimate",
+          chartYKey: "subgroup",
+          chartSeriesKey: undefined,
+          chartLowerKey: "low",
+          chartUpperKey: "high",
+          chartReferenceValue: 1,
+          chartLogScale: true,
+        },
+      ),
+      "FOREST",
+    );
+
+    expect(figure.data[0]).toMatchObject({
+      type: "scatter",
+      x: [1.8, 0.7],
+      y: ["Older", "Younger"],
+      error_x: { symmetric: false },
+    });
+    const firstTrace = figure.data[0];
+    const intervals = firstTrace && "error_x" in firstTrace ? firstTrace.error_x : undefined;
+    expect(intervals && "array" in intervals ? intervals.array : []).toEqual([
+      expect.closeTo(0.8),
+      expect.closeTo(0.2),
+    ]);
+    expect(intervals && "arrayminus" in intervals ? intervals.arrayminus : []).toEqual([
+      expect.closeTo(0.6),
+      expect.closeTo(0.3),
+    ]);
+    expect(figure.layout.xaxis).toMatchObject({ type: "log" });
+    expect(figure.layout.shapes).toMatchObject([{ x0: 1, x1: 1, yref: "paper" }]);
+  });
 });

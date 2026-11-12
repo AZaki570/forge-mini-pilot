@@ -17,8 +17,22 @@ import {
 } from "@/lib/dataDictionary";
 import { syncDatasetToSqlAgent } from "@/lib/datasetAgentSync";
 import type { AnalysisResult, Dataset, NavView, PrepIssue } from "@/lib/types";
-import { querySqlAgentStream } from "@/lib/agentClient";
+import {
+  querySqlAgentStream,
+  type ConversationTurnPayload,
+} from "@/lib/agentClient";
 import { runDeterministicQuery } from "@/lib/queryEngine";
+import {
+  forgetDataset,
+  loadRemembered,
+  loadThread,
+  saveActiveId,
+  savePins,
+  saveRememberedDataset,
+  saveThread,
+  type Pin,
+} from "@/lib/persist";
+import { mergeHydrated, replaceDataset } from "@/lib/rememberedMerge";
 
 const SESSION_KEY = "securequery.session.v1";
 
@@ -52,7 +66,44 @@ function loadSession(): SessionPayload | null {
 function saveSession(datasets: Dataset[], activeId: string | null) {
   if (typeof window === "undefined") return;
   const payload: SessionPayload = { datasets, activeId };
-  sessionStorage.setItem(SESSION_KEY, JSON.stringify(payload));
+  try {
+    sessionStorage.setItem(SESSION_KEY, JSON.stringify(payload));
+  } catch {
+    // A large cohort can exceed the tab's storage quota; it simply won't survive a refresh.
+  }
+}
+
+const MAX_HISTORY_CHARS = 12_000;
+
+export function buildConversationHistory(
+  priorThread: AnalysisResult[],
+  excludeQuestion?: string,
+): ConversationTurnPayload[] {
+  const turns: ConversationTurnPayload[] = [];
+  const recent = priorThread.slice(-6);
+  for (const msg of recent) {
+    const q = msg.question.trim();
+    if (!q) continue;
+    if (excludeQuestion && q === excludeQuestion.trim()) continue;
+    turns.push({ role: "user", content: q });
+    const sql = msg.sql?.trim() ?? "";
+    const sqlBlock =
+      sql && sql !== "-- query not run" && sql !== "-- no sql returned"
+        ? `\n\nSQL (verified when status succeeded):\n${sql.slice(0, 6_000)}${sql.length > 6_000 ? "\n…" : ""}`
+        : "";
+    const assistantBody = [
+      `Headline: ${msg.headline}`,
+      msg.interpretation ? `Summary: ${msg.interpretation}` : null,
+      sqlBlock || null,
+    ]
+      .filter(Boolean)
+      .join("\n");
+    turns.push({
+      role: "assistant",
+      content: assistantBody.slice(0, MAX_HISTORY_CHARS),
+    });
+  }
+  return turns;
 }
 
 function applyConfirmedIssues(
@@ -137,6 +188,7 @@ interface DatasetContextValue {
   activeDataset: Dataset | null;
   setActiveId: (id: string) => void;
   mountDataset: (dataset: Dataset) => void;
+  removeDataset: (id: string) => void;
   importDatasetPair: (input: {
     cohortText: string;
     cohortFileName: string;
@@ -156,12 +208,40 @@ interface DatasetContextValue {
   search: string;
   setSearch: (q: string) => void;
   thread: AnalysisResult[];
+  /** Keep (or stop keeping) a dataset, its history and its pins in this browser. */
+  setRemember: (id: string, remember: boolean) => void;
+  /** Pinned questions for the active dataset. */
+  pins: Pin[];
+  togglePin: (question: string) => void;
+  /** Set when something could not be stored on this device. */
+  storageNotice: string | null;
+  dismissStorageNotice: () => void;
   agentBusy: boolean;
+  agentProgress: { message: string; phase: string } | null;
   pendingQuestion: string | null;
   ask: (question: string) => Promise<void>;
+  /** Mounts the active cohort on the SQL service if needed. Throws "DATA_REVIEW_REQUIRED" when fixes await review. */
+  ensureAgentDataset: () => Promise<void>;
   importModalOpen: boolean;
   openImportModal: () => void;
   closeImportModal: () => void;
+}
+
+const NAV_IDS: NavView[] = ["workspace", "datasets", "insights", "dictionary", "sandbox", "patient"];
+const NAV_KEY = "securequery.nav";
+
+/** Active view lives in the URL hash so refresh, back/forward and shared links work. */
+function navFromHash(): NavView {
+  if (typeof window === "undefined") return "datasets";
+  const hash = window.location.hash.slice(1) as NavView;
+  if (NAV_IDS.includes(hash)) return hash;
+  try {
+    const last = window.localStorage.getItem(NAV_KEY) as NavView | null;
+    if (last && NAV_IDS.includes(last)) return last;
+  } catch {
+    /* storage blocked: fall back to the default */
+  }
+  return "datasets";
 }
 
 const DatasetContext = createContext<DatasetContextValue | null>(null);
@@ -170,27 +250,130 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
   const [datasets, setDatasets] = useState<Dataset[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
-  const [nav, setNav] = useState<NavView>("datasets");
+  const [nav, setNavState] = useState<NavView>(navFromHash);
+  const setNav = useCallback((view: NavView) => {
+    setNavState(view);
+    try {
+      window.localStorage.setItem(NAV_KEY, view);
+    } catch {
+      /* the last tab is a convenience only */
+    }
+    if (window.location.hash !== `#${view}`) {
+      window.history.pushState(null, "", `#${view}`);
+    }
+  }, []);
+  useEffect(() => {
+    const sync = () => setNavState(navFromHash());
+    window.addEventListener("popstate", sync);
+    window.addEventListener("hashchange", sync);
+    return () => {
+      window.removeEventListener("popstate", sync);
+      window.removeEventListener("hashchange", sync);
+    };
+  }, []);
   const [search, setSearch] = useState("");
   const [thread, setThread] = useState<AnalysisResult[]>([]);
   const [agentBusy, setAgentBusy] = useState(false);
+  const [agentProgress, setAgentProgress] = useState<{ message: string; phase: string } | null>(null);
   const [pendingQuestion, setPendingQuestion] = useState<string | null>(null);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const lastSyncedId = useRef<string | null>(null);
+  const [pinsById, setPinsById] = useState<Record<string, Pin[]>>({});
+  const [storageNotice, setStorageNotice] = useState<string | null>(null);
+  // Dataset objects already written to IndexedDB, so unchanged ones are not rewritten.
+  const persisted = useRef(new Map<string, Dataset>());
+  // The dataset whose saved thread is loaded into `thread`; guards against saving a stale thread.
+  const threadOwner = useRef<string | null>(null);
+  const datasetsRef = useRef<Dataset[]>([]);
+  const pinsRef = useRef<Record<string, Pin[]>>({});
+  useEffect(() => {
+    datasetsRef.current = datasets;
+    pinsRef.current = pinsById;
+  }, [datasets, pinsById]);
 
   useEffect(() => {
-    const saved = loadSession();
-    if (saved?.datasets.length) {
-      setDatasets(saved.datasets);
-      setActiveId(saved.activeId ?? saved.datasets[0]!.id);
-    }
-    setHydrated(true);
+    let cancelled = false;
+    void (async () => {
+      const session = loadSession();
+      // Never blocks start-up for long: null means storage is unavailable, and the app runs session-only.
+      const remembered = await loadRemembered();
+      if (cancelled) return;
+      const merged = mergeHydrated(session?.datasets ?? [], remembered?.datasets ?? []);
+      for (const id of merged.staleRememberedIds) void forgetDataset(id);
+      for (const d of merged.datasets) if (d.remember) persisted.current.set(d.id, d);
+      setDatasets(merged.datasets);
+      setPinsById(remembered?.pins ?? {});
+      const wanted = session?.activeId ?? remembered?.activeId ?? null;
+      setActiveId(merged.datasets.some((d) => d.id === wanted) ? wanted : (merged.datasets[0]?.id ?? null));
+      setHydrated(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
+
+  // Datasets the user did not choose to remember stay in this tab's session only.
+  useEffect(() => {
+    if (!hydrated) return;
+    saveSession(
+      datasets.filter((d) => !d.remember),
+      activeId,
+    );
+  }, [datasets, activeId, hydrated]);
 
   useEffect(() => {
     if (!hydrated) return;
-    saveSession(datasets, activeId);
-  }, [datasets, activeId, hydrated]);
+    void saveActiveId(activeId);
+  }, [activeId, hydrated]);
+
+  // Write remembered datasets (and their pins). A failed write turns the choice back off and says so.
+  useEffect(() => {
+    if (!hydrated) return;
+    for (const d of datasets) {
+      if (!d.remember || persisted.current.get(d.id) === d) continue;
+      persisted.current.set(d.id, d);
+      void saveRememberedDataset(d).then((ok) => {
+        if (ok) {
+          void savePins(d.id, pinsRef.current[d.id] ?? []);
+          return;
+        }
+        if (persisted.current.get(d.id) !== d) return;
+        persisted.current.delete(d.id);
+        setDatasets((prev) => prev.map((x) => (x.id === d.id ? { ...x, remember: false } : x)));
+        setStorageNotice(`Could not store "${d.name}" on this device, so it was not remembered. It stays available in this tab.`);
+      });
+    }
+  }, [datasets, hydrated]);
+
+  // Each dataset has its own conversation (selectDataset clears it); a remembered dataset gets its saved one back.
+  useEffect(() => {
+    if (!hydrated) return;
+    let cancelled = false;
+    threadOwner.current = null;
+    if (!activeId) return;
+    const id = activeId;
+    if (!datasetsRef.current.find((d) => d.id === id)?.remember) {
+      threadOwner.current = id;
+      return;
+    }
+    void loadThread(id).then((saved) => {
+      if (cancelled) return;
+      if (saved) setThread((prev) => (prev.length ? prev : saved));
+      threadOwner.current = id;
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeId, hydrated]);
+
+  const activeRemembered = datasets.find((d) => d.id === activeId)?.remember === true;
+  useEffect(() => {
+    if (!hydrated || !activeId || !activeRemembered || threadOwner.current !== activeId) return;
+    const id = activeId;
+    void saveThread(id, thread).then((ok) => {
+      if (!ok) setStorageNotice("This conversation could not be stored on this device. It stays available in this tab.");
+    });
+  }, [thread, activeId, activeRemembered, hydrated]);
 
   const activeDataset = useMemo(
     () => datasets.find((d) => d.id === activeId) ?? null,
@@ -218,15 +401,63 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
   }, [hydrated, activeDataset]);
 
   const mountDataset = useCallback((dataset: Dataset) => {
-    setDatasets((prev) => {
-      if (prev.some((d) => d.id === dataset.id)) {
-        return prev.map((d) => (d.id === dataset.id ? dataset : d));
-      }
-      return [...prev, dataset];
-    });
+    // Re-importing the same file pair replaces the earlier copy instead of duplicating it,
+    // and whatever was stored for the replaced copy is deleted so it cannot come back on reload.
+    const { datasets: next, droppedIds } = replaceDataset(datasetsRef.current, dataset);
+    for (const id of droppedIds) {
+      if (id === dataset.id) continue;
+      persisted.current.delete(id);
+      void forgetDataset(id);
+    }
+    setDatasets(next);
     setActiveId(dataset.id);
     setThread([]);
   }, []);
+
+  const selectDataset = useCallback((id: string) => {
+    setActiveId(id);
+    setThread([]);
+  }, []);
+
+  const setRemember = useCallback((id: string, remember: boolean) => {
+    if (!remember) {
+      persisted.current.delete(id);
+      void forgetDataset(id);
+    }
+    setDatasets((prev) => prev.map((d) => (d.id === id ? { ...d, remember } : d)));
+  }, []);
+
+  const togglePin = useCallback(
+    (question: string) => {
+      const q = question.trim();
+      if (!activeId || !q) return;
+      const id = activeId;
+      const current = pinsRef.current[id] ?? [];
+      const existing = current.find((p) => p.question === q);
+      const next = existing
+        ? current.filter((p) => p !== existing)
+        : [...current, { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, question: q }].slice(-12);
+      const map = { ...pinsRef.current, [id]: next };
+      pinsRef.current = map;
+      setPinsById(map);
+      if (datasetsRef.current.find((d) => d.id === id)?.remember) void savePins(id, next);
+    },
+    [activeId],
+  );
+
+  const removeDataset = useCallback(
+    (id: string) => {
+      persisted.current.delete(id);
+      void forgetDataset(id);
+      const next = datasets.filter((d) => d.id !== id);
+      setDatasets(next);
+      if (activeId === id) {
+        setActiveId(next[next.length - 1]?.id ?? null);
+        setThread([]);
+      }
+    },
+    [datasets, activeId],
+  );
 
   const importDatasetPair = useCallback(
     async (input: {
@@ -300,22 +531,32 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
     [mountDataset],
   );
 
+  const ensureAgentDataset = useCallback(async () => {
+    if (!activeDataset) throw new Error("No dataset is loaded");
+    if (lastSyncedId.current === activeDataset.id) return;
+    const response = await syncDatasetToSqlAgent(activeDataset);
+    if (response.confirmation_required) throw new Error("DATA_REVIEW_REQUIRED");
+    lastSyncedId.current = activeDataset.id;
+  }, [activeDataset]);
+
   const ask = useCallback(
     async (question: string) => {
       const trimmed = question.trim();
       if (!trimmed || !activeDataset) return;
 
       setAgentBusy(true);
+
+      setAgentProgress(null);
       setPendingQuestion(trimmed);
       try {
-        if (lastSyncedId.current !== activeDataset.id) {
-          const response = await syncDatasetToSqlAgent(activeDataset);
-          if (response.confirmation_required) {
-            throw new Error("DATA_REVIEW_REQUIRED");
-          }
-          lastSyncedId.current = activeDataset.id;
-        }
-        const result = await querySqlAgentStream(activeDataset.id, trimmed, () => {});
+        await ensureAgentDataset();
+        const history = buildConversationHistory(thread, trimmed);
+        const result = await querySqlAgentStream(
+          activeDataset.id,
+          trimmed,
+          (message, phase) => setAgentProgress({ message, phase }),
+          history,
+        );
         setThread((prev) => [...prev, result]);
       } catch (err) {
         if (err instanceof Error && err.message === "DATA_REVIEW_REQUIRED") {
@@ -326,33 +567,42 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
             ...prev,
             {
               ...fallback,
-              interpretation: `${fallback.interpretation} (SQL agent unavailable — local deterministic parser used.)`,
+              interpretation: `${fallback.interpretation} (SQL agent unavailable, local deterministic parser used.)`,
             },
           ]);
         }
       } finally {
         setAgentBusy(false);
+        setAgentProgress(null);
         setPendingQuestion(null);
       }
     },
-    [activeDataset],
+    [activeDataset, thread, ensureAgentDataset],
   );
 
   const value: DatasetContextValue = {
     datasets,
     activeId,
     activeDataset,
-    setActiveId,
+    setActiveId: selectDataset,
     mountDataset,
+    removeDataset,
     importDatasetPair,
     nav,
     setNav,
     search,
     setSearch,
     thread,
+    setRemember,
+    pins: (activeId && pinsById[activeId]) || [],
+    togglePin,
+    storageNotice,
+    dismissStorageNotice: () => setStorageNotice(null),
     agentBusy,
+    agentProgress,
     pendingQuestion,
     ask,
+    ensureAgentDataset,
     importModalOpen,
     openImportModal: () => setImportModalOpen(true),
     closeImportModal: () => setImportModalOpen(false),

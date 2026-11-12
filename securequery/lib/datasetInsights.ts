@@ -269,7 +269,7 @@ export function computeDatasetInsights(dataset: Dataset): DatasetInsightBundle {
       completenessPct,
       dictionaryEntries: dataset.dictionary.length,
     },
-    missingness: missingness.slice(0, 12),
+    missingness,
     typeMix: [
       { type: "Continuous", count: continuous.length },
       { type: "Categorical", count: categorical.length },
@@ -346,4 +346,45 @@ export function scatterSample(
   if (points.length <= maxPoints) return points;
   const step = Math.ceil(points.length / maxPoints);
   return points.filter((_, i) => i % step === 0);
+}
+
+export interface CorrelationMatrix {
+  variables: string[];
+  /** [xIndex, yIndex, r] cells, r in [-1, 1]. */
+  cells: [number, number, number][];
+}
+
+/** Pairwise Pearson r for the continuous variables that appear in the strongest pairs. */
+export function correlationMatrix(
+  dataset: Dataset,
+  pairs: CorrelationPair[],
+  maxVars = 8,
+): CorrelationMatrix {
+  const variables: string[] = [];
+  for (const p of pairs) {
+    for (const v of [p.varA, p.varB]) {
+      if (!variables.includes(v) && variables.length < maxVars) variables.push(v);
+    }
+  }
+  const cells: [number, number, number][] = [];
+  variables.forEach((a, i) => {
+    variables.forEach((b, j) => {
+      if (i === j) {
+        cells.push([i, j, 1]);
+        return;
+      }
+      const xs: number[] = [];
+      const ys: number[] = [];
+      for (const row of dataset.rows) {
+        const x = Number(row[a]);
+        const y = Number(row[b]);
+        if (Number.isFinite(x) && Number.isFinite(y) && row[a] !== "" && row[b] !== "") {
+          xs.push(x);
+          ys.push(y);
+        }
+      }
+      cells.push([i, j, xs.length >= 8 ? pearsonCorrelation(xs, ys).r : 0]);
+    });
+  });
+  return { variables, cells };
 }

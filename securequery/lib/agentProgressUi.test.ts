@@ -24,6 +24,7 @@ describe("pipelineStepIndex", () => {
     expect(pipelineStepIndex("generate")).toBe(0);
     expect(pipelineStepIndex("verify")).toBe(1);
     expect(pipelineStepIndex("execute")).toBe(2);
+    expect(pipelineStepIndex("visualizing")).toBe(3);
     expect(pipelineStepIndex("finalize")).toBe(3);
   });
 });

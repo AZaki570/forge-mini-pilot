@@ -7,7 +7,7 @@ export const PIPELINE_STEPS = [
   { id: "generate", label: "Draft" },
   { id: "verify", label: "Validate" },
   { id: "execute", label: "Run" },
-  { id: "finalize", label: "Summarize" },
+  { id: "visualize", label: "Chart" },
 ] as const;
 
 export function pipelineStepIndex(phase: string): number {
@@ -16,6 +16,7 @@ export function pipelineStepIndex(phase: string): number {
       return 1;
     case "execute":
       return 2;
+    case "visualizing":
     case "finalize":
     case "done":
       return 3;
@@ -69,6 +70,9 @@ export function friendlyAgentStatus(
   if (upper.startsWith("RETRY")) {
     return "Trying another approach…";
   }
+  if (upper.includes("CHOOSING THE BEST CHART")) {
+    return "Choosing the best chart for the result…";
+  }
   if (upper.includes("FINALIZE | SUCCESS")) {
     return "Summarizing findings for you…";
   }
@@ -90,6 +94,7 @@ export function friendlyAgentStatus(
       return "Validating SQL…";
     case "execute":
       return "Querying the cohort…";
+    case "visualizing":
     case "finalize":
     case "done":
       return "Preparing your answer…";

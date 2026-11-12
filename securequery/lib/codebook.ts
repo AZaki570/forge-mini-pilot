@@ -28,7 +28,8 @@ export function computeEmpiricalVariableProfile(
   if (col.kind === "categorical") {
     const counts = new Map<string, number>();
     for (const v of raw) {
-      const key = String(v ?? "Missing");
+      if (v === "" || v === null || v === undefined) continue;
+      const key = String(v);
       counts.set(key, (counts.get(key) ?? 0) + 1);
     }
     const n = dataset.rows.length - missing;
@@ -36,7 +37,7 @@ export function computeEmpiricalVariableProfile(
       .map(([value, count]) => ({
         value,
         count,
-        pct: dataset.rows.length ? (count / dataset.rows.length) * 100 : 0,
+        pct: n ? (count / n) * 100 : 0,
       }))
       .sort((a, b) => b.count - a.count);
     return { kind: "categorical", n, missing, categories };
