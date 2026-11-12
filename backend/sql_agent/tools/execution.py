@@ -1,4 +1,6 @@
 import math
+import threading
+import time as _time
 from datetime import date, datetime, time
 from decimal import Decimal
 
@@ -7,7 +9,7 @@ import pandas as pd
 from langchain_core.tools import tool
 
 from ..validator import validate_sql
-from .database import read_data, TABLE_NAME
+from .database import read_data, read_data_dictionary, use_dataset, TABLE_NAME
 
 
 MAX_RESULT_ROWS = 1000
@@ -67,9 +69,23 @@ def _check_max_rows(max_rows: int) -> dict | None:
     return None
 
 
-def _execute_query(sql: str, max_rows: int) -> dict:
-    """Run validated SQL against the in-memory DuckDB dataset."""
+SANDBOX_TIMEOUT_SECONDS = 20.0
 
+
+def _execute_query(
+    sql: str,
+    max_rows: int,
+    *,
+    expose_errors: bool = False,
+    timeout: float | None = None,
+) -> dict:
+    """Run validated SQL against the in-memory DuckDB dataset.
+
+    ``expose_errors`` returns DuckDB's own message (for a human editing SQL);
+    the agent path keeps it masked so row values never reach a model.
+    """
+
+    timer: threading.Timer | None = None
     try:
         data = read_data()
 
@@ -83,7 +99,13 @@ def _execute_query(sql: str, max_rows: int) -> dict:
             },
         ) as conn:
             conn.register(TABLE_NAME, data)
+            if timeout:
+                timer = threading.Timer(timeout, conn.interrupt)
+                timer.daemon = True
+                timer.start()
             cursor = conn.execute(sql)
+            if timer is not None:
+                timer.cancel()
 
             columns = [
                 description[0]
@@ -112,6 +134,11 @@ def _execute_query(sql: str, max_rows: int) -> dict:
         }
 
     except Exception as exc:
+        if expose_errors:
+            message = str(exc).strip() or type(exc).__name__
+            if isinstance(exc, duckdb.InterruptException):
+                message = f"Query stopped after {timeout:g}s."
+            return {"status": "error", "stage": "execution", "error": message}
         return {
             "status": "error",
             "stage": "execution",
@@ -119,6 +146,9 @@ def _execute_query(sql: str, max_rows: int) -> dict:
             # Keep retry feedback useful without sending that value to the model.
             "error": f"Query execution failed ({type(exc).__name__}).",
         }
+    finally:
+        if timer is not None:
+            timer.cancel()
 
 
 def run_sql(sql: str, max_rows: int = DEFAULT_MAX_ROWS) -> dict:
@@ -142,6 +172,41 @@ def run_sql(sql: str, max_rows: int = DEFAULT_MAX_ROWS) -> dict:
         }
 
     return _execute_query(sql, max_rows)
+
+
+def run_sandbox_sql(
+    frame: pd.DataFrame,
+    dictionary: pd.DataFrame,
+    sql: str,
+    max_rows: int = MAX_RESULT_ROWS,
+) -> dict:
+    """Run user-written SQL against one mounted dataset.
+
+    Same safety validation as the agent (plus set operations), real error
+    messages, and a wall-clock timeout. Never called from a model path.
+    """
+
+    limit_error = _check_max_rows(max_rows)
+    if limit_error:
+        return limit_error
+
+    started = _time.perf_counter()
+    with use_dataset(frame, dictionary):
+        validation = validate_sql(sql, allow_set_operations=True)
+        if not validation["valid"]:
+            return {
+                "status": "error",
+                "stage": validation.get("stage", "validation"),
+                "error": validation.get("error", "SQL validation failed."),
+            }
+        result = _execute_query(
+            sql,
+            max_rows,
+            expose_errors=True,
+            timeout=SANDBOX_TIMEOUT_SECONDS,
+        )
+    result["elapsed_ms"] = round((_time.perf_counter() - started) * 1000)
+    return result
 
 
 def execute_validated_sql(sql: str, max_rows: int = DEFAULT_MAX_ROWS) -> dict:

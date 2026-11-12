@@ -145,26 +145,55 @@ def build_prefetched_context(question: str) -> str:
     )
 
 
+def _format_conversation_history(history: list[dict[str, str]] | None) -> str:
+    if not history:
+        return ""
+    lines: list[str] = []
+    for turn in history[-16:]:
+        role = str(turn.get("role", "")).strip().lower()
+        content = str(turn.get("content", "")).strip()
+        if not content:
+            continue
+        label = "User" if role == "user" else "Assistant"
+        lines.append(f"{label}:\n{content}")
+    if not lines:
+        return ""
+    return (
+        "<prior_conversation>\n"
+        + "\n\n---\n\n".join(lines)
+        + "\n</prior_conversation>\n\n"
+    )
+
+
 def build_generator_user_message(
     *,
     question: str,
-    task_type: str = "sql_only",
+    task_type: str = "both",
     retry_body: str | None = None,
+    conversation_history: list[dict[str, str]] | None = None,
+    scope_note: str | None = None,
 ) -> str:
     context = build_prefetched_context(question)
-    task_instruction = {
-        "sql_only": "Return a correct SQL answer with its result data; do not request a chart.",
-        "visualization_only": (
-            "Prepare aggregated result rows and a chart specification. The application renders the chart."
-        ),
-        "both": (
-            "Prepare the SQL answer and aggregated chart-ready result rows plus a chart specification. "
-            "The application renders the chart."
-        ),
-    }.get(task_type, "Return a correct SQL answer with its result data.")
+    if scope_note:
+        context = f"{context}\n<scope>{scope_note}</scope>"
+    prior = _format_conversation_history(conversation_history)
+    task_instruction = (
+        "Return one SELECT that answers the question. When multiple rows are natural, "
+        "return one row per category or per x + series pair, sort ordered trends by x and "
+        "ranked results by the measure. Do not choose chart types: a separate visualization "
+        "agent handles charts. Kaplan-Meier needs documented time/event fields; forest-style "
+        "results need estimate and CI columns."
+    )
+    follow_up_note = (
+        "If the latest user message refines a prior analysis (e.g. different age bucket cutoffs), "
+        "reuse the same analytical intent from the conversation and only change what they asked."
+    )
     if retry_body:
-        return f"{context}\n\nTask type: {task_type}. {task_instruction}\n\n{retry_body}"
+        return (
+            f"{context}{prior}\n\nTask type: {task_type}. {task_instruction} "
+            f"{follow_up_note}\n\n{retry_body}"
+        )
     return (
-        f"{context}\n\nTask type: {task_type}. {task_instruction}\n\n"
-        f"User question:\n{question}"
+        f"{context}{prior}\n\nTask type: {task_type}. {task_instruction} {follow_up_note}\n\n"
+        f"Latest user message:\n{question}"
     )

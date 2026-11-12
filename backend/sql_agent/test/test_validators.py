@@ -25,6 +25,23 @@ def test_validate_sql_accepts_case_expression():
     assert result["valid"] is True
 
 
+def test_validate_sql_accepts_if_function():
+    sql = (
+        "SELECT sex, AVG(IF(bmi >= 30, bmi, NULL)) AS avg_obese_bmi "
+        "FROM (SELECT DISTINCT patient_id, sex, bmi FROM patients) s "
+        "GROUP BY sex"
+    )
+    result = validate_sql(sql)
+    assert result["valid"] is True
+
+
+def test_validate_sql_rejects_read_csv_function():
+    result = validate_sql("SELECT * FROM read_csv('x.csv')")
+    assert result["valid"] is False
+    err = result["error"] or ""
+    assert "READ_CSV" in err or "table function" in err.lower()
+
+
 def test_validate_sql_rejects_unsafe_query():
     result = validate_sql("DROP TABLE patients")
     assert result["valid"] is False
@@ -70,94 +87,3 @@ def test_build_success_final_result_metric_shape():
     assert final.metadata.verified is True
     assert final.data is not None
     assert final.data.row_count == 1
-
-
-def test_visualization_result_contains_chart_ready_rows_and_safe_presentation():
-    from sql_agent.result_builder import build_success_final_result
-
-    final = build_success_final_result(
-        question="Show counts by sex and unit",
-        sql="SELECT sex, COUNT(*) AS count, unit FROM patients GROUP BY sex, unit",
-        tables_used=["patients"],
-        execution={
-            "status": "success",
-            "columns": ["sex", "count", "unit"],
-            "rows": [
-                {"sex": "Female", "count": 8, "unit": "A"},
-                {"sex": "Male", "count": 6, "unit": "A"},
-            ],
-            "row_count": 2,
-            "truncated": False,
-        },
-        generation={
-            "answer_title": "Counts by sex",
-            "presentation": {
-                "type": "pie",
-                "x_axis": "sex",
-                "y_axis": "count",
-                "color_series": "unit",
-            },
-        },
-        task_type="visualization_only",
-    )
-
-    assert final.status == "success"
-    assert final.task_type == "visualization_only"
-    assert final.data is not None and final.data.row_count == 2
-    assert final.presentation is not None
-    assert final.presentation.type == "bar"
-    assert final.presentation.x_axis == "sex"
-    assert final.presentation.y_axis == "count"
-    assert final.presentation.color_series == "unit"
-
-
-def test_visualization_with_duplicate_category_rows_falls_back_to_table():
-    from sql_agent.result_builder import build_success_final_result
-
-    final = build_success_final_result(
-        question="Show counts by sex",
-        sql="SELECT ...",
-        tables_used=["patients"],
-        execution={
-            "status": "success",
-            "columns": ["sex", "count"],
-            "rows": [
-                {"sex": "Female", "count": 8},
-                {"sex": "Female", "count": 3},
-                {"sex": "Male", "count": 6},
-            ],
-            "row_count": 3,
-            "truncated": False,
-        },
-        generation={
-            "presentation": {"type": "bar", "x_axis": "sex", "y_axis": "count"}
-        },
-        task_type="visualization_only",
-    )
-
-    assert final.presentation is not None
-    assert final.presentation.type == "table"
-
-
-def test_truncated_visualization_data_falls_back_to_table():
-    from sql_agent.result_builder import build_success_final_result
-
-    final = build_success_final_result(
-        question="Show counts by sex",
-        sql="SELECT ...",
-        tables_used=["patients"],
-        execution={
-            "status": "success",
-            "columns": ["sex", "count"],
-            "rows": [{"sex": "Female", "count": 8}, {"sex": "Male", "count": 6}],
-            "row_count": 2,
-            "truncated": True,
-        },
-        generation={
-            "presentation": {"type": "bar", "x_axis": "sex", "y_axis": "count"}
-        },
-        task_type="visualization_only",
-    )
-
-    assert final.presentation is not None
-    assert final.presentation.type == "table"

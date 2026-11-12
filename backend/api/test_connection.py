@@ -22,7 +22,7 @@ def test_connection_test_skips_model_call_when_not_configured(monkeypatch):
             "missing": ["AZURE_OPENAI_API_KEY"],
         },
     )
-    monkeypatch.setattr("api.main.classify_task", classify)
+    monkeypatch.setattr("api.main.probe_structured_model", classify)
 
     result = connection_route()
 
@@ -32,7 +32,7 @@ def test_connection_test_skips_model_call_when_not_configured(monkeypatch):
 
 
 def test_connection_test_reports_success_after_structured_probe(monkeypatch):
-    probe = MagicMock(task_type="sql_only")
+    probe = MagicMock(ok=True)
     classify = MagicMock(return_value=probe)
     monkeypatch.setattr(
         "api.main.get_active_model_provider",
@@ -47,14 +47,13 @@ def test_connection_test_reports_success_after_structured_probe(monkeypatch):
             "missing": [],
         },
     )
-    monkeypatch.setattr("api.main.classify_task", classify)
+    monkeypatch.setattr("api.main.probe_structured_model", classify)
 
     result = connection_route()
 
     assert result["status"] == "connected"
     assert result["provider"] == "llama_cpp"
     classify.assert_called_once()
-    assert "dataset" not in classify.call_args.args[0].lower()
     assert classify.call_args.kwargs["model_provider"] == "llama_cpp"
 
 
@@ -73,7 +72,7 @@ def test_connection_test_does_not_return_upstream_exception_details(monkeypatch)
             "missing": [],
         },
     )
-    monkeypatch.setattr("api.main.classify_task", classify)
+    monkeypatch.setattr("api.main.probe_structured_model", classify)
 
     result = connection_route()
 

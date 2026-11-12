@@ -2,3 +2,17 @@ pandas
 python-dotenv
 openai
 anthropic
+pydantic
+duckdb
+sqlglot
+fastapi
+uvicorn[standard]
+langchain
+langchain-anthropic
+langchain-openai
+langgraph
+# chart rendering for the "Run" button (kaleido also needs Chrome: run `plotly_get_chrome`)
+plotly
+kaleido
+seaborn
+matplotlib

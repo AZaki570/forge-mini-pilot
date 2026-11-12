@@ -37,8 +37,8 @@ def _dataset_context(state: SQLAgentState):
 def _build_regeneration_message(state: SQLAgentState) -> str:
     question = state["question"]
     parts = [
-        f"Task type: {state.get('task_type', 'sql_only')}",
-        f"User question:\n{question}",
+        f"Task type: {state.get('task_type', 'both')}",
+        f"Latest user message:\n{question}",
     ]
 
     validation = state.get("validation")
@@ -83,15 +83,20 @@ def make_generate_node(generator_agent):
         }
 
         with _dataset_context(state):
+            history = state.get("conversation_history") or []
             if attempts == 1:
                 user_content = build_generator_user_message(
                     question=state["question"],
-                    task_type=state.get("task_type", "sql_only"),
+                    task_type=state.get("task_type", "both"),
+                    conversation_history=history,
+                    scope_note=state.get("scope_note"),
                 )
             else:
                 user_content = build_generator_user_message(
                     question=state["question"],
-                    task_type=state.get("task_type", "sql_only"),
+                    task_type=state.get("task_type", "both"),
+                    conversation_history=history,
+                    scope_note=state.get("scope_note"),
                     retry_body=_build_regeneration_message(state),
                 )
 
@@ -206,7 +211,7 @@ def finalize_node(state: SQLAgentState) -> dict:
                 gen.get("clarification_question") or "Clarification required."
             ),
             generation=gen,
-            task_type=state.get("task_type", "sql_only"),
+            task_type=state.get("task_type", "both"),
         )
         logger.info("FINALIZE | clarification_required")
         return {
@@ -225,7 +230,7 @@ def finalize_node(state: SQLAgentState) -> dict:
             tables_used=list(tables_used),
             execution=execution,
             generation=gen,
-            task_type=state.get("task_type", "sql_only"),
+            task_type=state.get("task_type", "both"),
         )
         logger.info("FINALIZE | success")
         return {
@@ -247,7 +252,7 @@ def finalize_node(state: SQLAgentState) -> dict:
         error=error,
         sql=state.get("sql"),
         generation=gen,
-        task_type=state.get("task_type", "sql_only"),
+        task_type=state.get("task_type", "both"),
     )
     logger.info("FINALIZE | error | %s", error)
     return {

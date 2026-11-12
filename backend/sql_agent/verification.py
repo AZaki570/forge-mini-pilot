@@ -1,8 +1,9 @@
 """
 Deterministic SQL verification (syntax, safety, schema).
 
-The LangGraph ``verify`` node and ``validator.validate_sql`` enforce read-only,
-allowlisted SQL against the configured dataset. This module exposes the same
+The LangGraph ``verify`` node and ``validator.validate_sql`` enforce read-only
+SQL with structural and denylisted-function checks against the configured
+dataset. This module exposes the same
 checks for tests and direct API use outside the workflow.
 """
 

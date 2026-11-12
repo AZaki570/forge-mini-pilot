@@ -1,5 +1,6 @@
 from typing import Any, Literal, TypedDict
 
+from pydantic.json_schema import SkipJsonSchema
 from pydantic import BaseModel, Field
 
 
@@ -29,15 +30,52 @@ class Answer(BaseModel):
 
 
 class Presentation(BaseModel):
-    type: Literal["metric", "table", "bar", "line", "pie", "scatter", "text"]
+    type: Literal[
+        "metric",
+        "table",
+        "bar",
+        "line",
+        "pie",
+        "scatter",
+        "area",
+        "stacked_bar",
+        "horizontal_bar",
+        "heatmap",
+        "kaplan_meier",
+        "forest",
+        "text",
+    ]
     x_axis: str | None = None
     y_axis: str | None = None
     color_series: str | None = None
     x_label: str | None = None
     y_label: str | None = None
     color_label: str | None = None
+    lower_bound: str | None = Field(
+        default=None,
+        description="Returned column with the lower confidence bound for a forest plot or survival curve.",
+    )
+    upper_bound: str | None = Field(
+        default=None,
+        description="Returned column with the upper confidence bound for a forest plot or survival curve.",
+    )
+    reference_value: float | None = Field(
+        default=None,
+        description="Forest-plot null/reference value, such as 1 for a ratio or 0 for a difference.",
+    )
+    log_scale: bool = Field(
+        default=False,
+        description="Use a logarithmic estimate axis for positive ratio measures in a forest plot.",
+    )
     title: str | None = None
     description: str | None = None
+    source: Literal["model", "inferred"] | None = Field(
+        default=None,
+        description="Who chose this chart: the visualization model, or the data-based fallback.",
+    )
+    # Set by the visualization stage after validation. Hidden from the model's output schema.
+    python_code: SkipJsonSchema[str | None] = None
+    python_code_seaborn: SkipJsonSchema[str | None] = None
 
 
 class QueryMetadata(BaseModel):
@@ -50,10 +88,11 @@ class QueryMetadata(BaseModel):
 class FinalResult(BaseModel):
     status: Literal["success", "error", "clarification_required"]
     question: str
-    task_type: Literal["sql_only", "visualization_only", "both"] | None = None
+    task_type: Literal["both"] | None = "both"
     answer: Answer | None = None
     data: QueryData | None = None
     presentation: Presentation | None = None
+    presentations: list[Presentation] = Field(default_factory=list)
     metadata: QueryMetadata | None = None
     error: str | None = None
     clarification_question: str | None = None
@@ -81,14 +120,10 @@ class SQLResponse(BaseModel):
         default_factory=list,
         description="Explicit analytical assumptions (definitions, grain, filters).",
     )
-    presentation: Presentation | None = Field(
-        default=None,
-        description="Chart data mapping and display metadata for visualization requests.",
-    )
 
 
 class TaskClassification(BaseModel):
-    task_type: Literal["sql_only", "visualization_only", "both"]
+    task_type: Literal["both"]
 
 
 class SQLAgentOutput(BaseModel):
@@ -99,7 +134,9 @@ class SQLAgentOutput(BaseModel):
 
 class SQLAgentState(TypedDict, total=False):
     question: str
-    task_type: Literal["sql_only", "visualization_only", "both"]
+    task_type: Literal["both"]
+    conversation_history: list[dict[str, str]]
+    scope_note: str | None
     dataset: Any
     data_dictionary: Any
     sql: str | None

@@ -91,5 +91,19 @@ def test_prefetched_context_includes_schema_and_dictionary():
 def test_generator_user_message_wraps_question():
     message = build_generator_user_message(question="count patients")
     assert "<prefetched_context>" in message
-    assert "User question:" in message
+    assert "Latest user message:" in message
     assert "count patients" in message
+
+
+def test_generator_user_message_includes_prior_conversation():
+    message = build_generator_user_message(
+        question="Use 10-year bins instead",
+        conversation_history=[
+            {"role": "user", "content": "BMI by age bucket"},
+            {"role": "assistant", "content": "SQL: SELECT ... CASE WHEN age < 40 ..."},
+        ],
+    )
+    assert "<prior_conversation>" in message
+    assert "BMI by age bucket" in message
+    assert "Latest user message:" in message
+    assert "10-year bins" in message

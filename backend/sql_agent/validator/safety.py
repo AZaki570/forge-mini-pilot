@@ -2,42 +2,34 @@ import sqlglot
 from sqlglot import exp
 
 
-# Approved scalar and aggregate functions.
-# Extend deliberately as your analytical needs grow.
-ALLOWED_FUNCTIONS = {
-    "ABS",
-    "AVG",
-    "CEIL",
-    "CEILING",
-    "COALESCE",
-    "COUNT",
-    "DATE_DIFF",
-    "DATEDIFF",
-    "DATE_PART",
-    "DATE_TRUNC",
-    "FLOOR",
-    "GREATEST",
-    "LEAST",
-    "LOWER",
-    "MAX",
-    "MEDIAN",
-    "MIN",
-    "NULLIF",
-    "QUANTILE_CONT",
-    "ROUND",
-    "STDDEV",
-    "STDDEV_POP",
-    "STDDEV_SAMP",
-    "STRFTIME",
-    "SUBSTRING",
-    "SUM",
-    "TRIM",
-    "TRY_CAST",
-    "UPPER",
-    "VARIANCE",
-    "VAR_POP",
-    "VAR_SAMP",
+# Scalar/aggregate calls blocked explicitly (exfiltration, external data,
+# extensions, or non-analytic side effects). Add entries as threats appear.
+FORBIDDEN_FUNCTIONS = {
+    "ATTACH",
+    "DETACH",
+    "CSV_SCAN",
+    "JSON_SCAN",
+    "PARQUET_SCAN",
+    "POSTGRES_ATTACH",
+    "POSTGRES_SCAN",
+    "MYSQL_ATTACH",
+    "SQLITE_SCAN",
+    "SQLITE_ATTACH",
+    "HTTP_GET",
+    "HTTP_POST",
+    "INSTALL",
+    "LOAD",
+    "LOAD_EXTENSION",
+    "SNIFF_CSV",
+    "GLOB",
 }
+
+# Uppercase function names starting with any of these prefixes are rejected
+# (e.g. READ_CSV, READ_PARQUET, READ_JSON_AUTO).
+FORBIDDEN_FUNCTION_PREFIXES = (
+    "READ_",
+    "HTTP_",
+)
 
 # Nodes that should never occur in approved queries.
 FORBIDDEN_NODES = (
@@ -57,21 +49,31 @@ MAX_AST_NODES = 2_000
 MAX_JOINS = 8
 
 
-def validate_safety(sql: str) -> dict:
+def _is_forbidden_function_name(name: str) -> bool:
+    """Return True if this function name is denylisted."""
+    function_name = name.upper()
+    if function_name == "CASE":
+        return False
+    if function_name in FORBIDDEN_FUNCTIONS:
+        return True
+    return any(function_name.startswith(p) for p in FORBIDDEN_FUNCTION_PREFIXES)
+
+
+def validate_safety(sql: str, *, allow_set_operations: bool = False) -> dict:
     """
     Apply structural safety policies.
 
     Permits:
     - A single SELECT query
     - CTEs, joins, filtering, grouping and aggregation
-    - Approved SQL functions
+    - DuckDB analytic functions not on the denylist
 
     Rejects:
     - Data modification
     - Multiple statements
     - Unsupported statement types
     - External table functions
-    - Unapproved function calls
+    - Denylisted function calls
     - Excessively complex query structures
     """
 
@@ -103,7 +105,10 @@ def validate_safety(sql: str) -> dict:
         expression = statements[0]
 
         # Only SELECT at the top level.
-        if not isinstance(expression, exp.Select):
+        allowed_roots: tuple[type, ...] = (exp.Select,)
+        if allow_set_operations:
+            allowed_roots += (exp.SetOperation,)
+        if not isinstance(expression, allowed_roots):
             return {
                 "valid": False,
                 "error": "Only SELECT statements are permitted.",
@@ -160,7 +165,7 @@ def validate_safety(sql: str) -> dict:
                 if function_name == "CASE":
                     continue
 
-                if function_name not in ALLOWED_FUNCTIONS:
+                if _is_forbidden_function_name(function_name):
                     return {
                         "valid": False,
                         "error": (
@@ -169,18 +174,13 @@ def validate_safety(sql: str) -> dict:
                         ),
                     }
 
-            # Dedicated function expressions also need
-            # an allowlist. This includes built-in
-            # aggregates and scalar functions.
             elif isinstance(node, exp.Case):
-                # Standard CASE expression; inner branches are checked
-                # when walked as separate nodes.
                 continue
 
             elif isinstance(node, exp.Func):
                 function_name = node.sql_name().upper()
 
-                if function_name not in ALLOWED_FUNCTIONS:
+                if _is_forbidden_function_name(function_name):
                     return {
                         "valid": False,
                         "error": (
