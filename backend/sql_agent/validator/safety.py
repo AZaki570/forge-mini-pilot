@@ -6,6 +6,13 @@ from sqlglot import exp
 # Extend deliberately as your analytical needs grow.
 ALLOWED_FUNCTIONS = {
     "ABS",
+    # SQLGlot represents boolean operators and CASE branches as Func nodes.
+    "AND",
+    "OR",
+    "CASE",
+    "IF",
+    "CAST",
+    "PERCENTILE_CONT",
     "AVG",
     "CEIL",
     "CEILING",

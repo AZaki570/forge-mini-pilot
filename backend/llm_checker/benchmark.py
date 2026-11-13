@@ -1,4 +1,4 @@
-"""Evaluate the local Checker against the repository's synthetic benchmark."""
+"""Evaluate the Checker against the repository's synthetic benchmark."""
 
 import argparse
 import csv
@@ -10,7 +10,7 @@ from pathlib import Path
 import time
 
 from .agent import check_question
-from .ollama_client import make_ollama_model
+from .provider import configure_model
 from ..sql_agent.tools.database import DB_PATH, DATA_DESCRIPTION_PATH
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -42,7 +42,7 @@ def file_hash(path: Path) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", default="qwen2.5-coder:3b")
+    parser.add_argument("--model", help="Override the configured model or Azure deployment.")
     parser.add_argument("--max-attempts", type=int, choices=range(1, 4), default=1)
     parser.add_argument("--benchmark", type=Path, default=ROOT / "benchmark.csv")
     parser.add_argument("--output", type=Path, default=ROOT / "checker_reports")
@@ -72,7 +72,10 @@ def main() -> int:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     csv_path = args.output / f"{stamp}.csv"
     json_path = args.output / f"{stamp}.json"
-    model = make_ollama_model(args.model)
+    try:
+        provider, model_name, model = configure_model(args.model)
+    except ValueError as exc:
+        parser.error(str(exc))
     details = []
     fields = [
         "id", "question", "trap", "label", "expected", "actual", "status",
@@ -121,7 +124,8 @@ def main() -> int:
     total = len(details)
     answered = counts["PASS"] + counts["WRONG"]
     report = {
-        "model": args.model, "max_attempts": args.max_attempts, "input_sha256": inputs,
+        "provider": provider, "model": model_name,
+        "max_attempts": args.max_attempts, "input_sha256": inputs,
         "started_utc": stamp, "total": total, "counts": counts,
         "accuracy_all_questions": counts["PASS"] / total,
         "accuracy_completed_answers": counts["PASS"] / answered if answered else None,

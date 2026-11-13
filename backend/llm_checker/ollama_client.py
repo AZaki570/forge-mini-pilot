@@ -5,6 +5,8 @@ import sys
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from .agent import GENERATE, Candidate, SelfReview
+
 
 def make_ollama_model(model_name: str = "qwen2.5-coder:3b"):
     def call_model(system: str, user: str) -> str:
@@ -15,7 +17,10 @@ def make_ollama_model(model_name: str = "qwen2.5-coder:3b"):
                 {"role": "user", "content": user},
             ],
             "stream": False,
-            "format": "json",
+            "format": (
+                Candidate.model_json_schema() if system == GENERATE
+                else SelfReview.model_json_schema()
+            ),
             "options": {"temperature": 0, "num_ctx": 8192, "num_predict": 2048},
         }
         request = Request(
@@ -35,6 +40,8 @@ def make_ollama_model(model_name: str = "qwen2.5-coder:3b"):
             )
             raise RuntimeError("Ollama request failed") from exc
         except (URLError, TimeoutError) as exc:
+            print(f"Ollama error: {type(exc).__name__}: {exc!r}",
+                file=sys.stderr, flush=True)
             print(
                 "Ollama is unavailable or timed out. Check that Ollama is running.",
                 file=sys.stderr,
