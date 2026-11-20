@@ -12,15 +12,15 @@ import { pickRecommendedCharts } from "./chartRecommendations";
 import type { AnalysisResult, ChartKind, Dataset, KpiCell } from "./types";
 
 export const SUGGESTED_PROMPTS = [
-  "What is the average age of patients with diabetes?",
-  "Compare blood pressure between male and female patients.",
-  "Is there a statistically significant difference in cholesterol levels between treatment groups?",
-  "Show the distribution of BMI across different age groups.",
-  "Which variables are most strongly associated with hypertension?",
+  "Compare ICU length of stay by admission source.",
+  "Is admission SOFA score linked to in-hospital death?",
+  "Show the distribution of age by primary diagnosis.",
+  "Which variables are most associated with mechanical ventilation?",
 ] as const;
 
 function numCol(dataset: Dataset, col: string): number[] {
   return dataset.rows
+    .filter((r) => r[col] !== "" && r[col] !== null && r[col] !== undefined)
     .map((r) => Number(r[col]))
     .filter((n) => Number.isFinite(n));
 }

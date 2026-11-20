@@ -7,6 +7,7 @@ import { AnalysisWorkspaceView } from "@/components/views/AnalysisWorkspaceView"
 import { DatasetsView } from "@/components/views/DatasetsView";
 import { DatasetInsightsView } from "@/components/views/DatasetInsightsView";
 import { PatientLookupView } from "@/components/views/PatientLookupView";
+import { FaqView } from "@/components/views/FaqView";
 import { VariableDictionaryView } from "@/components/views/VariableDictionaryView";
 import dynamic from "next/dynamic";
 import { DatasetProvider, useDataset } from "@/context/DatasetProvider";
@@ -24,6 +25,7 @@ const VIEW_TITLES = {
   dictionary: "Variable Dictionary",
   sandbox: "SQL Sandbox",
   patient: "Patient Lookup",
+  faq: "FAQ",
 } as const;
 
 function MainContent() {
@@ -38,6 +40,7 @@ function MainContent() {
       {nav === "dictionary" && <VariableDictionaryView />}
       {nav === "sandbox" && <SandboxView />}
       {nav === "patient" && <PatientLookupView />}
+      {nav === "faq" && <FaqView />}
     </main>
   );
 }

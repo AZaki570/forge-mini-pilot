@@ -1,12 +1,5 @@
 import { codebookForDataset } from "./codebook";
-import { numericColumnValues } from "./datasetUtils";
-import {
-  calcMean,
-  calcMedian,
-  calcStdDev,
-  fmtNum,
-  pearsonCorrelation,
-} from "./stats";
+import { fmtNum } from "./stats";
 import type { ColumnMeta, Dataset, DatasetRecord } from "./types";
 
 export interface DatasetOverview {
@@ -18,7 +11,11 @@ export interface DatasetOverview {
   dictionaryEntries: number;
 }
 
+/** What one counted unit is: a patient (fixed within a patient) or an ICU day (one row). */
+export type Basis = "patients" | "days";
+
 export interface MissingnessRow {
+  basis?: Basis;
   variable: string;
   missing: number;
   missingPct: number;
@@ -31,6 +28,7 @@ export interface HistogramBin {
 }
 
 export interface ContinuousSummary {
+  basis?: Basis;
   variable: string;
   label: string;
   n: number;
@@ -41,9 +39,18 @@ export interface ContinuousSummary {
   min: number;
   max: number;
   histogram: HistogramBin[];
+  q1?: number;
+  q3?: number;
+  p5?: number;
+  p95?: number;
+  /** Sample skewness; 0 is symmetric, beyond ±1 is clearly lopsided. */
+  skew?: number;
+  /** Share of values that are exactly zero, 0-100. */
+  zeroPct?: number;
 }
 
 export interface CategoricalBreakdown {
+  basis?: Basis;
   variable: string;
   label: string;
   total: number;
@@ -69,6 +76,8 @@ export interface DatasetInsightBundle {
   continuousSummaries: ContinuousSummary[];
   categoricalBreakdowns: CategoricalBreakdown[];
   topCorrelations: CorrelationPair[];
+  /** A longer ranked list than topCorrelations, for the "show more" controls. */
+  moreCorrelations?: CorrelationPair[];
   spotlightKpis: { label: string; value: string; sub: string }[];
 }
 
@@ -84,10 +93,10 @@ function labelFor(dataset: Dataset, variable: string): string {
 }
 
 function uniqueNonMissing(rows: DatasetRecord[], column: string): number {
-  const s = new Set<string>();
+  const s = new Set<unknown>();
   for (const r of rows) {
     const v = r[column];
-    if (!isEmpty(v)) s.add(String(v));
+    if (!isEmpty(v)) s.add(v);
   }
   return s.size;
 }
@@ -98,34 +107,110 @@ function isHighCardinalityId(
 ): boolean {
   const n = rows.length;
   if (n === 0) return true;
+  // Only an ID-like name or a categorical column can count as an identifier: skip the full scan for the rest.
+  const nameHint = ID_NAME_HINTS.test(column.name);
+  if (!nameHint && column.kind !== "categorical") return false;
   const uniques = uniqueNonMissing(rows, column.name);
-  if (ID_NAME_HINTS.test(column.name) && uniques / n > 0.85) return true;
-  return (
-    column.kind === "categorical" && uniques > 24 && uniques / n > 0.9
-  );
+  if (nameHint && uniques / n > 0.85) return true;
+  return column.kind === "categorical" && uniques > 24 && uniques / n > 0.9;
+}
+
+/** One column as numbers, NaN where the cell is blank or not a number. */
+export function numericColumn(rows: DatasetRecord[], name: string): Float64Array {
+  const out = new Float64Array(rows.length);
+  for (let i = 0; i < rows.length; i++) {
+    const v = rows[i]![name];
+    out[i] = v === "" || v === null || v === undefined ? NaN : Number(v);
+    if (!Number.isFinite(out[i]!)) out[i] = NaN;
+  }
+  return out;
+}
+
+export function finiteOnly(values: ArrayLike<number>): Float64Array {
+  const out = new Float64Array(values.length);
+  let n = 0;
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i]!;
+    if (v === v) out[n++] = v;
+  }
+  return out.subarray(0, n);
+}
+
+/** Pearson r over the rows where both columns have a value, in two passes and without building arrays. */
+function pairwisePearson(a: Float64Array, b: Float64Array): { r: number; n: number } {
+  let n = 0;
+  let sa = 0;
+  let sb = 0;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (x === x && y === y) {
+      n++;
+      sa += x;
+      sb += y;
+    }
+  }
+  if (n < 3) return { r: 0, n };
+  const ma = sa / n;
+  const mb = sb / n;
+  let num = 0;
+  let dx = 0;
+  let dy = 0;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (x === x && y === y) {
+      const p = x - ma;
+      const q = y - mb;
+      num += p * q;
+      dx += p * p;
+      dy += q * q;
+    }
+  }
+  const denom = Math.sqrt(dx * dy);
+  return { r: denom === 0 ? 0 : num / denom, n };
+}
+
+/** Linear-interpolated quantile of an ascending array. */
+export function quantileSorted(sorted: ArrayLike<number>, p: number): number {
+  const n = sorted.length;
+  if (n === 0) return NaN;
+  const pos = (n - 1) * p;
+  const lo = Math.floor(pos);
+  const hi = Math.ceil(pos);
+  return sorted[lo]! + (sorted[hi]! - sorted[lo]!) * (pos - lo);
 }
 
 export function buildHistogram(
-  values: number[],
+  values: ArrayLike<number>,
   bins = 8,
 ): HistogramBin[] {
   if (values.length === 0) return [];
-  const min = Math.min(...values);
-  const max = Math.max(...values);
+  // Loops, not Math.min(...values): spreading a large array overflows the call stack.
+  let min = Infinity;
+  let max = -Infinity;
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i]!;
+    if (v < min) min = v;
+    if (v > max) max = v;
+  }
   if (min === max) {
     return [{ bin: fmtNum(min, 1), count: values.length }];
   }
   const width = (max - min) / bins;
-  return Array.from({ length: bins }, (_, i) => {
-    const lo = min + i * width;
+  const lows = Array.from({ length: bins }, (_, i) => min + i * width);
+  const counts = new Array<number>(bins).fill(0);
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i]!;
+    // Start from the arithmetic guess, then settle on the bin whose range [lo, hi) holds v (the last bin includes max).
+    let k = Math.min(bins - 1, Math.max(0, Math.floor((v - min) / width)));
+    while (k > 0 && v < lows[k]!) k--;
+    while (k < bins - 1 && v >= lows[k + 1]!) k++;
+    counts[k]!++;
+  }
+  return lows.map((lo, i) => {
     const hi = i === bins - 1 ? max : lo + width;
-    const count = values.filter((v) =>
-      i === bins - 1 ? v >= lo && v <= hi : v >= lo && v < hi,
-    ).length;
-    return {
-      bin: `${fmtNum(lo, 0)}–${fmtNum(hi, 0)}`,
-      count,
-    };
+    return { bin: `${fmtNum(lo, 0)}–${fmtNum(hi, 0)}`, count: counts[i]! };
   });
 }
 
@@ -167,32 +252,67 @@ export function computeDatasetInsights(dataset: Dataset): DatasetInsightBundle {
     .map(([domain, count]) => ({ domain, count }))
     .sort((a, b) => b.count - a.count);
 
+  // Each continuous column as numbers once; everything below reuses these.
+  const numeric = new Map<string, Float64Array>();
+  for (const c of continuous) numeric.set(c.name, numericColumn(rows, c.name));
+
   const continuousSummaries: ContinuousSummary[] = continuous
     .filter((c) => !isHighCardinalityId(c, rows))
     .map((c) => {
-      let missing = 0;
-      const values: number[] = [];
-      for (const r of rows) {
-        const v = r[c.name];
-        if (isEmpty(v)) {
-          missing++;
-          continue;
-        }
-        const num = Number(v);
-        if (Number.isFinite(num)) values.push(num);
-        else missing++;
+      const values = finiteOnly(numeric.get(c.name)!);
+      const count = values.length;
+      let sum = 0;
+      let min = Infinity;
+      let max = -Infinity;
+      for (let i = 0; i < count; i++) {
+        const v = values[i]!;
+        sum += v;
+        if (v < min) min = v;
+        if (v > max) max = v;
       }
+      const mean = count ? sum / count : NaN;
+      let squares = 0;
+      for (let i = 0; i < count; i++) squares += (values[i]! - mean) ** 2;
+      const sd = count < 2 ? 0 : Math.sqrt(squares / (count - 1));
+      let median = NaN;
+      let q1: number | undefined;
+      let q3: number | undefined;
+      let p5: number | undefined;
+      let p95: number | undefined;
+      if (count) {
+        const sorted = Float64Array.from(values).sort();
+        const mid = Math.floor(count / 2);
+        median = count % 2 === 0 ? (sorted[mid - 1]! + sorted[mid]!) / 2 : sorted[mid]!;
+        q1 = quantileSorted(sorted, 0.25);
+        q3 = quantileSorted(sorted, 0.75);
+        p5 = quantileSorted(sorted, 0.05);
+        p95 = quantileSorted(sorted, 0.95);
+      }
+      let cubes = 0;
+      let zeros = 0;
+      for (let i = 0; i < count; i++) {
+        const v = values[i]!;
+        if (v === 0) zeros++;
+        if (sd > 0) cubes += ((v - mean) / sd) ** 3;
+      }
+      const skew = count >= 3 && sd > 0 ? cubes / count : 0;
       return {
         variable: c.name,
         label: labelFor(dataset, c.name),
-        n: values.length,
-        missingPct: n ? (missing / n) * 100 : 0,
-        mean: calcMean(values),
-        sd: calcStdDev(values),
-        median: values.length ? calcMedian(values) : NaN,
-        min: values.length ? Math.min(...values) : NaN,
-        max: values.length ? Math.max(...values) : NaN,
+        n: count,
+        missingPct: n ? ((n - count) / n) * 100 : 0,
+        mean,
+        sd,
+        median,
+        min: count ? min : NaN,
+        max: count ? max : NaN,
         histogram: buildHistogram(values),
+        q1,
+        q3,
+        p5,
+        p95,
+        skew,
+        zeroPct: count ? (zeros / count) * 100 : 0,
       };
     })
     .sort((a, b) => b.n - a.n);
@@ -233,30 +353,24 @@ export function computeDatasetInsights(dataset: Dataset): DatasetInsightBundle {
     .sort((a, b) => b.total - a.total)
     .slice(0, 6);
 
+  // Pairs use only the rows where both values exist. A blank is missing, never 0.
   const numericCols = continuous
     .map((c) => c.name)
-    .filter((name) => numericColumnValues(rows, name).length >= 8);
+    .filter((name) => finiteOnly(numeric.get(name)!).length >= 8);
 
   const pairs: CorrelationPair[] = [];
   for (let i = 0; i < numericCols.length; i++) {
     for (let j = i + 1; j < numericCols.length; j++) {
       const a = numericCols[i]!;
       const b = numericCols[j]!;
-      const xs = rows.map((r) => Number(r[a]));
-      const ys = rows.map((r) => Number(r[b]));
-      const valid = xs
-        .map((x, idx) => ({ x, y: ys[idx]! }))
-        .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
-      if (valid.length < 8) continue;
-      const { r } = pearsonCorrelation(
-        valid.map((p) => p.x),
-        valid.map((p) => p.y),
-      );
+      const { r, n: shared } = pairwisePearson(numeric.get(a)!, numeric.get(b)!);
+      if (shared < 8) continue;
       pairs.push({ varA: a, varB: b, r });
     }
   }
   pairs.sort((a, b) => Math.abs(b.r) - Math.abs(a.r));
   const topCorrelations = pairs.slice(0, 8);
+  const moreCorrelations = pairs.slice(0, 30);
 
   const spotlightKpis = buildSpotlightKpis(dataset, continuousSummaries, categoricalBreakdowns);
 
@@ -278,11 +392,12 @@ export function computeDatasetInsights(dataset: Dataset): DatasetInsightBundle {
     continuousSummaries,
     categoricalBreakdowns,
     topCorrelations,
+    moreCorrelations,
     spotlightKpis,
   };
 }
 
-function buildSpotlightKpis(
+export function buildSpotlightKpis(
   dataset: Dataset,
   continuous: ContinuousSummary[],
   categorical: CategoricalBreakdown[],
@@ -294,7 +409,7 @@ function buildSpotlightKpis(
     kpis.push({
       label: "Age (mean ± SD)",
       value: `${fmtNum(age.mean, 1)} ± ${fmtNum(age.sd, 1)}`,
-      sub: age.variable,
+      sub: age.basis === "patients" ? `${age.variable}, per patient` : age.variable,
     });
   }
 
@@ -304,7 +419,7 @@ function buildSpotlightKpis(
     kpis.push({
       label: `Top ${topCat.label}`,
       value: `${top.value}`,
-      sub: `${fmtNum(top.pct, 1)}% of cohort`,
+      sub: `${fmtNum(top.pct, 1)}% of ${topCat.basis === "patients" ? "patients" : topCat.basis === "days" ? "ICU days" : "cohort"}`,
     });
   }
 
@@ -367,23 +482,17 @@ export function correlationMatrix(
     }
   }
   const cells: [number, number, number][] = [];
-  variables.forEach((a, i) => {
-    variables.forEach((b, j) => {
-      if (i === j) {
-        cells.push([i, j, 1]);
-        return;
-      }
-      const xs: number[] = [];
-      const ys: number[] = [];
-      for (const row of dataset.rows) {
-        const x = Number(row[a]);
-        const y = Number(row[b]);
-        if (Number.isFinite(x) && Number.isFinite(y) && row[a] !== "" && row[b] !== "") {
-          xs.push(x);
-          ys.push(y);
-        }
-      }
-      cells.push([i, j, xs.length >= 8 ? pearsonCorrelation(xs, ys).r : 0]);
+  const columns = variables.map((v) => numericColumn(dataset.rows, v));
+  const r = new Map<string, number>();
+  for (let i = 0; i < variables.length; i++) {
+    for (let j = i + 1; j < variables.length; j++) {
+      const { r: value, n } = pairwisePearson(columns[i]!, columns[j]!);
+      r.set(`${i},${j}`, n >= 8 ? value : 0);
+    }
+  }
+  variables.forEach((_a, i) => {
+    variables.forEach((_b, j) => {
+      cells.push([i, j, i === j ? 1 : (r.get(i < j ? `${i},${j}` : `${j},${i}`) ?? 0)]);
     });
   });
   return { variables, cells };

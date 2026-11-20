@@ -95,3 +95,37 @@ describe("computeDatasetInsights", () => {
     expect(insights.domains.some((d) => d.domain === "DM")).toBe(true);
   });
 });
+
+describe("large inputs", () => {
+  it("builds a histogram of a very large array without overflowing the stack", () => {
+    const values = new Float64Array(1_000_000).map((_, i) => i % 100);
+    const bins = buildHistogram(values);
+    expect(bins.reduce((n, b) => n + b.count, 0)).toBe(1_000_000);
+  });
+
+  it("puts the maximum in the last bin and the minimum in the first", () => {
+    const bins = buildHistogram([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(bins).toHaveLength(8);
+    expect(bins[0]!.count).toBeGreaterThan(0);
+    expect(bins[7]!.count).toBeGreaterThan(0);
+    expect(bins.reduce((n, b) => n + b.count, 0)).toBe(9);
+  });
+
+  it("does not count blanks as zero in correlations", () => {
+    const rows = Array.from({ length: 40 }, (_, i) => ({
+      a: i % 2 === 0 ? i : "",
+      b: i % 2 === 0 ? i * 2 : 1000, // the blank rows would wreck r if "" were read as 0
+    }));
+    const ds = {
+      ...miniDataset(),
+      columns: [
+        { name: "a", kind: "continuous" },
+        { name: "b", kind: "continuous" },
+      ],
+      dictionary: [],
+      rows,
+    } as unknown as Dataset;
+    const pair = computeDatasetInsights(ds).topCorrelations.find((p) => p.varA === "a" && p.varB === "b");
+    expect(pair?.r).toBeCloseTo(1, 6);
+  });
+});

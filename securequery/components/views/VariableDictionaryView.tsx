@@ -3,6 +3,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Download } from "lucide-react";
 import { useDataset } from "@/context/DatasetProvider";
+import { HeavyGate } from "@/components/HeavyGate";
 import { InsightChart } from "@/components/InsightChart";
 import { NoDatasetPlaceholder } from "@/components/NoDatasetPlaceholder";
 import {
@@ -11,10 +12,31 @@ import {
   exportCodebookCsv,
 } from "@/lib/codebook";
 import { downloadTextFile } from "@/lib/csv";
+import { cached } from "@/lib/heavyCompute";
+import { getGrain, getPatientView } from "@/lib/patientLevel";
 import { histogramOption, timelineOption } from "@/lib/insightsCharts";
 import { detectVariableShape, formatShapeDate, type BinaryShape, type DateShape } from "@/lib/variableShapes";
 import { fmtNum } from "@/lib/stats";
 import type { CodebookEntry, Dataset, EmpiricalProfile } from "@/lib/types";
+
+function profilesFor(dataset: Dataset): Map<string, EmpiricalProfile | null> {
+  return cached("dict-profiles", dataset, (d) => {
+    // Rows are ICU days. A patient-level variable (age, sex) repeats on every day of a stay, so it is profiled on one
+    // row per patient; a daily measurement is profiled over ICU days. Each profile says which.
+    const view = getPatientView(d);
+    const m = new Map<string, EmpiricalProfile | null>();
+    for (const c of d.columns) {
+      const patientLevel = Boolean(view && view.fixed.has(c.name));
+      const profile = computeEmpiricalVariableProfile(patientLevel && view ? view.dataset : d, c.name);
+      m.set(c.name, profile && view ? { ...profile, basis: patientLevel ? "patients" : "days" } : profile);
+    }
+    return m;
+  });
+}
+
+const prepareProfiles = (d: Dataset) => {
+  profilesFor(d);
+};
 
 /** Keyed by dataset id so the selection and domain filter reset when the cohort changes. */
 export function VariableDictionaryView() {
@@ -24,7 +46,11 @@ export function VariableDictionaryView() {
       <NoDatasetPlaceholder title="Mount a cohort to browse the variable dictionary" />
     );
   }
-  return <DictionaryBody key={activeDataset.id} />;
+  return (
+    <HeavyGate key={activeDataset.id} name="dict-profiles" dataset={activeDataset} prepare={prepareProfiles} title="Profiling every variable">
+      <DictionaryBody />
+    </HeavyGate>
+  );
 }
 
 function DictionaryBody() {
@@ -39,14 +65,11 @@ function DictionaryBody() {
     [activeDataset],
   );
 
-  const profiles = useMemo(() => {
-    const m = new Map<string, EmpiricalProfile | null>();
-    if (!activeDataset) return m;
-    for (const c of activeDataset.columns) {
-      m.set(c.name, computeEmpiricalVariableProfile(activeDataset, c.name));
-    }
-    return m;
-  }, [activeDataset]);
+  const grain = activeDataset ? getGrain(activeDataset) : null;
+  const profiles = useMemo(
+    () => (activeDataset ? profilesFor(activeDataset) : new Map<string, EmpiricalProfile | null>()),
+    [activeDataset],
+  );
 
   // Only offer domains that actually occur in this dictionary.
   const domains = useMemo(() => {
@@ -102,6 +125,11 @@ function DictionaryBody() {
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-[#f7f6fa]">
+      {grain?.repeated && grain && (
+        <p className="border-b border-[#e6e4eb] bg-[#f1ecf8] px-5 py-2 text-[13px] leading-relaxed text-[#3d2a63]">
+          Each row is one day in the ICU for one {grain.entityPlural.replace(/s$/, "")}, not one {grain.entityPlural.replace(/s$/, "")}. Variables that stay the same within a {grain.entityPlural.replace(/s$/, "")} (such as age or sex) are summarised once per {grain.entityPlural.replace(/s$/, "")}; daily measurements are summarised over ICU days. Each profile says which.
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-2 border-b border-[#e6e4eb] bg-white px-5 py-3">
         {domains.length > 2 && (
           <span className="mr-1 text-[13px] text-[#6b6875]">Domain</span>
@@ -353,7 +381,7 @@ function ContinuousProfile({ profile }: { profile: EmpiricalProfile }) {
   return (
     <div className="p-5">
       <p className="mb-3 text-[12px] text-[#6b6875]">
-        Empirical profiling (N={profile.n}, missing={profile.missing}) · 95% CI{" "}
+        Empirical profiling (N={profile.n}{profile.basis === "patients" ? " patients" : profile.basis === "days" ? " ICU days" : ""}, missing={profile.missing}) · 95% CI{" "}
         <span className="text-[#1c1a22]">
           [{fmtNum(profile.ci95![0], 2)}, {fmtNum(profile.ci95![1], 2)}]
         </span>{" "}
@@ -405,7 +433,7 @@ function CategoricalProfile({
   return (
     <section className="p-5" aria-label={isString ? "String value summary" : "Category distribution"}>
       <div className="mb-4 flex flex-wrap gap-x-5 gap-y-1 text-[13px] text-[#55525e]">
-        <span><strong className="font-semibold text-[#1c1a22]">{profile.n.toLocaleString("en-US")}</strong> observed</span>
+        <span><strong className="font-semibold text-[#1c1a22]">{profile.n.toLocaleString("en-US")}</strong> {profile.basis === "patients" ? "patients" : profile.basis === "days" ? "ICU days" : ""} observed</span>
         <span><strong className="font-semibold text-[#1c1a22]">{categories.length.toLocaleString("en-US")}</strong> distinct {isIdentifier ? "identifiers" : isString ? "values" : "categories"}</span>
         <span><strong className="font-semibold text-[#1c1a22]">{profile.missing.toLocaleString("en-US")}</strong> missing</span>
       </div>

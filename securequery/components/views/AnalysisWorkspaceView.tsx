@@ -14,7 +14,11 @@ import { formatSql, sqlLinesToText } from "@/lib/sqlFormat";
 import { suggestQuestions } from "@/lib/suggestedQuestions";
 import { downloadTextFile } from "@/lib/csv";
 import { friendlyAgentStatus, PIPELINE_STEPS, pipelineStepIndex } from "@/lib/agentProgressUi";
-import { Check, Pin, X } from "lucide-react";
+import { ArrowDown } from "lucide-react";
+import { ChatComposer } from "@/components/ChatComposer";
+import { AnswerActions } from "@/components/AnswerActions";
+import { CannotVerifyCard, CheckedBadge, RateAnswer, UncheckedBadge } from "@/components/CrossCheckCards";
+import { canRate } from "@/lib/agentClient";
 import type {
   AnalysisResult,
   ChartEngine,
@@ -32,6 +36,7 @@ export function AnalysisWorkspaceView() {
     agentBusy,
     pendingQuestion,
     agentProgress,
+    stopAsk,
     setNav,
     pins,
     togglePin,
@@ -47,7 +52,12 @@ export function AnalysisWorkspaceView() {
   >({});
   const [chartEngine, setChartEngine] = useState<ChartEngine>("echarts");
   const scrollRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  // Follow new content only while the reader is at the bottom (like Claude and ChatGPT).
+  const focusAfterEdit = useRef(false);
+  const stuckRef = useRef(true);
+  const [atBottom, setAtBottom] = useState(true);
+  const [seenCount, setSeenCount] = useState(0);
   const [copied, setCopied] = useState(false);
   const suggestions = useMemo(() => {
     const fromSchema = activeDataset ? suggestQuestions(activeDataset) : [];
@@ -105,11 +115,30 @@ export function AnalysisWorkspaceView() {
           ]
         : [];
 
+  // Finished answers only: a pending question turning into its answer must still count as new content.
+  const turnCount = thread.length;
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    el.scrollTop = el.scrollHeight;
+    if (thread.length === 0) stuckRef.current = true;
+    if (stuckRef.current) el.scrollTop = el.scrollHeight;
   }, [thread, pendingQuestion, agentBusy]);
+
+  const onLogScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    stuckRef.current = near;
+    setAtBottom(near);
+    if (near) setSeenCount(turnCount);
+  };
+  const jumpToLatest = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    stuckRef.current = true;
+    el.scrollTo({ top: el.scrollHeight, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  };
+  const showJump = !atBottom && turnCount > seenCount;
 
   const pythonSnippets: PythonSnippet[] = chartPanels.flatMap((panel, index) => {
     if ((!panel.pythonCode && !panel.pythonCodeSeaborn) || !panel.pythonKind) return [];
@@ -143,9 +172,33 @@ export function AnalysisWorkspaceView() {
   const onSubmit = (q: string) => {
     const trimmed = q.trim();
     if (!trimmed || agentBusy) return;
+    stuckRef.current = true;
     ask(trimmed);
     setInput("");
   };
+
+  // Stopping hands the question back, so nothing typed is lost.
+  const onStop = () => {
+    const question = pendingQuestion;
+    stopAsk();
+    if (question && !input.trim()) setInput(question);
+    inputRef.current?.focus();
+  };
+
+  const editQuestion = (question: string) => {
+    focusAfterEdit.current = true;
+    setInput(question);
+  };
+  // Once the edited text is in the box, focus it with the caret at the end.
+  useEffect(() => {
+    if (!focusAfterEdit.current) return;
+    focusAfterEdit.current = false;
+    const el = inputRef.current;
+    if (!el) return;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, [input]);
+
 
   if (!activeDataset) {
     return (
@@ -155,7 +208,7 @@ export function AnalysisWorkspaceView() {
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
-      <section className="flex min-h-[32rem] w-full min-w-0 flex-col lg:w-1/2 border-r border-[#e6e4eb] bg-[#f7f6fa]">
+      <section className="flex min-h-[32rem] w-full min-w-0 flex-col border-r border-[#e6e4eb] bg-[#fafafb] lg:w-1/2">
         <div className="border-b border-[#e6e4eb] bg-white px-5 py-3">
           <h2 className="text-[16px] font-semibold text-[#1c1a22]">
             Analysis chat
@@ -165,136 +218,84 @@ export function AnalysisWorkspaceView() {
           </p>
         </div>
 
-        <div
-          ref={scrollRef}
-          role="log"
-          aria-live="polite"
-          aria-label="Conversation"
-          className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-4"
-        >
-          {thread.length === 0 && !pendingQuestion && (
-            <div className="mx-auto mt-8 max-w-sm text-[14px] leading-relaxed text-[#55525e]">
-              <p className="font-medium text-[#1c1a22]">Ask about this cohort.</p>
-              <p className="mt-1">
-                Pick a starter question below or type your own. Each answer shows its SQL
-                and method on the right so you can check it.
-              </p>
-              <ol aria-label="Getting started" className="mt-5 grid grid-cols-3 items-start">
-                {[
-                  "Pick a cohort",
-                  "Ask a question",
-                  "Verify in the inspector",
-                ].map((step, index) => (
-                  <li key={step} className="relative flex min-w-0 flex-col items-center gap-1.5 text-center">
-                    {index < 2 && <span aria-hidden="true" className="absolute left-1/2 top-3.5 h-px w-full bg-[#c9b8e6]" />}
-                    <span aria-hidden="true" className="relative z-10 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#f1ecf8] text-[12px] font-semibold text-[#4e2a84] ring-1 ring-[#c9b8e6]">
-                      {index + 1}
-                    </span>
-                    <span className="px-1 text-[13px] font-semibold leading-snug text-[#1c1a22]">
-                      {step}
-                    </span>
-                  </li>
-                ))}
-              </ol>
-            </div>
-          )}
-
-          {thread.map((msg) => (
-            <ChatTurn
-              key={msg.id}
-              msg={msg}
-              pinned={pins.some((p) => p.question === msg.question.trim())}
-              onTogglePin={() => togglePin(msg.question)}
-              active={msg.id === latest?.id}
-              onSelect={() => {
-                setSelectedId(msg.id === newest?.id ? null : msg.id);
-                setInspectorTab("chart");
-              }}
-            />
-          ))}
-
-          {pendingQuestion && (
-            <>
-              <UserBubble text={pendingQuestion} />
-              <AssistantLoadingBubble progress={agentProgress} />
-            </>
-          )}
-        </div>
-
-        <div className="border-t border-[#e6e4eb] bg-white p-3">
-          {pins.length > 0 && (
-            <div className="mb-2.5">
-              <p className="mb-1 flex items-center gap-1 text-[12px] font-medium text-[#55525e]">
-                <Pin className="h-3 w-3" aria-hidden /> Pinned
-                {activeDataset?.remember !== true && (
-                  <span className="font-normal text-[#6b6875]"> · this session only. Remember the dataset to keep them.</span>
-                )}
-              </p>
-              <div className="flex flex-wrap gap-1.5">
-                {pins.map((pin) => (
-                  <span key={pin.id} className="inline-flex max-w-full items-center rounded-md border border-[#c9b8e6] bg-[#f4f0fa]">
-                    <button
-                      type="button"
-                      disabled={agentBusy}
-                      onClick={() => onSubmit(pin.question)}
-                      title={pin.question}
-                      className="min-w-0 truncate px-2.5 py-1.5 text-left text-[13px] text-[#3b1f66] hover:underline disabled:opacity-50"
-                    >
-                      {pin.question}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => togglePin(pin.question)}
-                      aria-label={`Unpin: ${pin.question}`}
-                      className="shrink-0 rounded-r-md px-1.5 py-1.5 text-[#6b6875] hover:text-[#1c1a22]"
-                    >
-                      <X className="h-3.5 w-3.5" aria-hidden />
-                    </button>
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
-          <div className="mb-2.5 flex flex-wrap gap-1.5">
-            {suggestions.map((p) => (
-              <button
-                key={p}
-                type="button"
-                disabled={agentBusy}
-                onClick={() => onSubmit(p)}
-                className="rounded-md border border-[#e6e4eb] bg-white px-3 py-1.5 text-left text-[13px] text-[#3d3a45] hover:border-[#4e2a84] disabled:opacity-50"
-              >
-                {p}
-              </button>
-            ))}
-          </div>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              onSubmit(input);
-            }}
-            className="flex gap-2"
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <div
+            ref={scrollRef}
+            onScroll={onLogScroll}
+            role="log"
+            aria-live="polite"
+            aria-label="Conversation"
+            className="max-h-[70vh] min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 lg:max-h-none"
           >
-            <input
-              ref={inputRef}
-              name="question"
-              autoComplete="off"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder="Ask a question  ( / )"
-              aria-label="Ask a question"
-              disabled={agentBusy}
-              className="placeholder:text-[#6b6875] h-10 flex-1 rounded-lg border border-[#d4d0dd] px-3 text-[14px] focus:border-[#4e2a84] disabled:bg-[#f7f6fa]"
-            />
+            {thread.length === 0 && !pendingQuestion && (
+              <div className="mx-auto mt-6 flex max-w-md flex-col items-center gap-3 text-center">
+                <ol className="flex flex-wrap items-center justify-center gap-2 text-[13px] text-[#3d3a45]">
+                  {["Pick a cohort", "Ask a question", "Verify in the inspector"].map((label, stepIndex) => (
+                    <li key={label} className="flex items-center gap-2">
+                      {stepIndex > 0 && <span aria-hidden className="h-0.5 w-4 bg-[#e4daf2]" />}
+                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#f1ecf8] text-[12px] font-semibold text-[#4e2a84]">
+                        {stepIndex + 1}
+                      </span>
+                      {label}
+                    </li>
+                  ))}
+                </ol>
+                <p className="text-[13px] text-[#6b6875]">
+                  Ask a question or pick a suggested prompt below.
+                </p>
+              </div>
+            )}
+
+            {thread.map((msg) => (
+              <ChatTurn
+                key={msg.id}
+                msg={msg}
+                pinned={pins.some((p) => p.question === msg.question.trim())}
+                busy={agentBusy}
+                onTogglePin={() => togglePin(msg.question)}
+                onRetry={() => onSubmit(msg.question)}
+                onEdit={() => editQuestion(msg.question)}
+                active={msg.id === latest?.id}
+                onSelect={() => {
+                  setSelectedId(msg.id === newest?.id ? null : msg.id);
+                  setInspectorTab("chart");
+                }}
+              />
+            ))}
+
+            {pendingQuestion && (
+              <>
+                <UserBubble text={pendingQuestion} />
+                <AssistantLoadingBubble progress={agentProgress} />
+              </>
+            )}
+          </div>
+
+          {showJump && (
             <button
-              type="submit"
-              disabled={agentBusy || !input.trim()}
-              className="h-10 rounded-lg bg-[#4e2a84] px-[18px] text-[14px] font-semibold text-white hover:bg-[#3b1f66] disabled:opacity-50"
+              type="button"
+              onClick={jumpToLatest}
+              className="absolute bottom-3 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-[#d4d0dd] bg-white px-3 py-1.5 text-[13px] font-medium text-[#3d3a45] shadow-[0_2px_8px_rgba(28,26,34,0.12)] hover:border-[#4e2a84] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4e2a84]"
             >
-              Send
+              <ArrowDown className="h-3.5 w-3.5" aria-hidden />
+              Latest
             </button>
-          </form>
+          )}
         </div>
+
+        <ChatComposer
+          value={input}
+          onChange={setInput}
+          onSubmit={onSubmit}
+          busy={agentBusy}
+          onStop={onStop}
+          inputRef={inputRef}
+          pins={pins}
+          suggestions={suggestions}
+          onAsk={onSubmit}
+          onUnpin={togglePin}
+          pinsPersist={activeDataset?.remember === true}
+        />
       </section>
 
       <section className="flex min-h-[36rem] w-full min-w-0 flex-col bg-white lg:w-1/2">
@@ -618,12 +619,14 @@ function AssistantMessageRow({
   onSelect,
   active,
   hasChart,
+  footer,
 }: {
   children: ReactNode;
   label?: string;
   onSelect?: () => void;
   active?: boolean;
   hasChart?: boolean;
+  footer?: ReactNode;
 }) {
   return (
     <div className="flex justify-start">
@@ -649,6 +652,7 @@ function AssistantMessageRow({
             </button>
           )}
         </div>
+        {footer}
       </div>
     </div>
   );
@@ -660,51 +664,21 @@ function AssistantLoadingBubble({
   progress: { message: string; phase: string } | null;
 }) {
   const phase = progress?.phase ?? "start";
-  const current = pipelineStepIndex(phase);
+  const current = Math.min(pipelineStepIndex(phase), PIPELINE_STEPS.length - 1);
   const status = progress
     ? friendlyAgentStatus(progress.message, progress.phase)
     : "Working on your question.";
 
   return (
-    <div className="flex justify-start gap-2.5">
-      <div
-        className="space-y-3 rounded-lg border border-[#e6e4eb] bg-white px-4 py-3.5"
-        role="status"
-        aria-live="polite"
-      >
-        <p className="text-[14px] text-[#3d3a45]">{status}</p>
-        <ol className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
-          {PIPELINE_STEPS.map((step, stepIndex) => {
-            const done = stepIndex < current;
-            const active = stepIndex === current;
-            return (
-              <li key={step.id} className="flex items-center gap-1.5">
-                <span
-                  className={`flex items-center gap-1.5 text-[13px] ${
-                    done
-                      ? "font-semibold text-[#15803d]"
-                      : active
-                        ? "font-bold text-[#4e2a84]"
-                        : "text-[#6b6875]"
-                  }`}
-                >
-                  <span
-                    className={`flex h-5 w-5 items-center justify-center rounded-full text-[12px] ${
-                      done
-                        ? "bg-[#15803d] text-white"
-                        : active
-                          ? "animate-pulse bg-[#4e2a84] text-white"
-                          : "bg-[#eeebf3] text-[#6b6875]"
-                    }`}
-                  >
-                    {done ? <Check className="h-3 w-3" strokeWidth={3} /> : stepIndex + 1}
-                  </span>
-                  {step.label}
-                </span>
-              </li>
-            );
-          })}
-        </ol>
+    <div className="flex justify-start">
+      <div className="space-y-1 px-1 py-1" role="status" aria-live="polite">
+        <div className="flex items-center gap-2.5">
+          <TypingIndicator />
+          <p className="text-[14px] text-[#3d3a45]">{status}</p>
+        </div>
+        <p className="pl-0.5 text-[12px] text-[#6b6875]">
+          Step {current + 1} of {PIPELINE_STEPS.length} · {PIPELINE_STEPS[current]?.label}
+        </p>
       </div>
     </div>
   );
@@ -716,13 +690,19 @@ function ChatTurn({
   msg,
   active,
   pinned,
+  busy,
   onTogglePin,
+  onRetry,
+  onEdit,
   onSelect,
 }: {
   msg: AnalysisResult;
   active: boolean;
   pinned: boolean;
+  busy: boolean;
   onTogglePin: () => void;
+  onRetry: () => void;
+  onEdit: () => void;
   onSelect: () => void;
 }) {
   const offline = msg.interpretation.endsWith(OFFLINE_SUFFIX);
@@ -733,34 +713,43 @@ function ChatTurn({
   return (
     <div className="space-y-3">
       <UserBubble text={msg.question} />
-      <div className="-mt-1 flex justify-end">
-        <button
-          type="button"
-          aria-pressed={pinned}
-          onClick={onTogglePin}
-          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] text-[#6b6875] hover:text-[#4e2a84] focus-visible:outline-2 focus-visible:outline-[#4e2a84] aria-pressed:text-[#4e2a84]"
-        >
-          <Pin className={`h-3 w-3 ${pinned ? "fill-current" : ""}`} aria-hidden />
-          {pinned ? "Pinned" : "Pin question"}
-        </button>
-      </div>
       <AssistantMessageRow
         onSelect={onSelect}
         active={active}
         hasChart={msg.chartData.length > 0}
+        footer={
+          <AnswerActions
+            msg={msg}
+            text={`${msg.headline}\n\n${interpretation}`}
+            pinned={pinned}
+            busy={busy}
+            onRetry={onRetry}
+            onEdit={onEdit}
+            onTogglePin={onTogglePin}
+          />
+        }
       >
-        <h3 className="mb-1.5 text-[15px] font-semibold leading-snug text-[#1c1a22]">
-          {msg.headline}
-        </h3>
-        <p className="mb-3 text-[14px] leading-relaxed text-[#3d3a45]">
-          {interpretation}
-        </p>
-        {offline && (
-          <span className="mb-3 inline-block rounded-full bg-[#fef3c7] px-2.5 py-0.5 text-[12px] font-semibold text-[#92400e]">
-            Offline mode · computed in your browser
-          </span>
+        {msg.crossCheck?.status === "disagreed" ? (
+          <CannotVerifyCard msg={msg} onRephrase={onEdit} />
+        ) : (
+          <>
+            {msg.crossCheck?.status === "agreed" ? <CheckedBadge /> : null}
+            {msg.crossCheck?.category === "switched_off" ? <UncheckedBadge /> : null}
+            <h3 className="mb-1.5 text-[15px] font-semibold leading-snug text-[#1c1a22]">
+              {msg.headline}
+            </h3>
+            <p className="mb-3 text-[14px] leading-relaxed text-[#3d3a45]">
+              {interpretation}
+            </p>
+            {offline && (
+              <span className="mb-3 inline-block rounded-full bg-[#fef3c7] px-2.5 py-0.5 text-[12px] font-semibold text-[#92400e]">
+                Offline mode · computed in your browser
+              </span>
+            )}
+            <KpiStrip kpis={msg.kpis} />
+            {canRate(msg) ? <RateAnswer msg={msg} /> : null}
+          </>
         )}
-        <KpiStrip kpis={msg.kpis} />
       </AssistantMessageRow>
     </div>
   );

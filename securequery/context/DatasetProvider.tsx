@@ -10,18 +10,18 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { parseCsvText } from "@/lib/csv";
-import {
-  parseDataDictionaryCsv,
-  validateDictionaryAgainstColumns,
-} from "@/lib/dataDictionary";
+import { parseCsvTextAsync, serializeDictionaryToCsv } from "@/lib/csv";
+import { validateDictionaryAgainstColumns } from "@/lib/dataDictionary";
+import { applyDescriptions, proposeDictionary } from "@/lib/dictionaryDetect";
+import { readTable } from "@/lib/tableParse";
 import { syncDatasetToSqlAgent } from "@/lib/datasetAgentSync";
 import type { AnalysisResult, Dataset, NavView, PrepIssue } from "@/lib/types";
 import {
+  agentUnavailableResult,
   querySqlAgentStream,
   type ConversationTurnPayload,
 } from "@/lib/agentClient";
-import { runDeterministicQuery } from "@/lib/queryEngine";
+import { decideImport } from "@/lib/importFlow";
 import {
   forgetDataset,
   loadRemembered,
@@ -63,8 +63,20 @@ function loadSession(): SessionPayload | null {
   }
 }
 
+const SESSION_MAX_CELLS = 1_000_000;
+
 function saveSession(datasets: Dataset[], activeId: string | null) {
   if (typeof window === "undefined") return;
+  // A very large cohort would block the tab to serialize and could not fit the storage quota anyway.
+  const cells = datasets.reduce((n, d) => n + d.rows.length * d.columns.length, 0);
+  if (cells > SESSION_MAX_CELLS) {
+    try {
+      sessionStorage.removeItem(SESSION_KEY);
+    } catch {
+      // ignore
+    }
+    return;
+  }
   const payload: SessionPayload = { datasets, activeId };
   try {
     sessionStorage.setItem(SESSION_KEY, JSON.stringify(payload));
@@ -197,6 +209,14 @@ interface DatasetContextValue {
     datasetId?: string;
     confirmIssues?: boolean;
     acceptedIssueIds?: string[];
+    /** Dictionary column that lists the variable names, when it could not be found automatically. */
+    dictionaryVariableColumn?: string;
+    /** Dictionary columns the person chose to give the model. Suggested from header names when omitted. */
+    dictionaryIncludeColumns?: string[];
+    /** Descriptions the user wrote in the import dialog, by variable name. */
+    dictionaryDescriptions?: Record<string, string>;
+    /** Called with 0–1 while a large cohort file is being read. */
+    onProgress?: (fraction: number) => void;
   }) => Promise<{
     warnings: string[];
     datasetId: string;
@@ -220,6 +240,8 @@ interface DatasetContextValue {
   agentProgress: { message: string; phase: string } | null;
   pendingQuestion: string | null;
   ask: (question: string) => Promise<void>;
+  /** Cancels the analysis in flight; nothing is added to the conversation. */
+  stopAsk: () => void;
   /** Mounts the active cohort on the SQL service if needed. Throws "DATA_REVIEW_REQUIRED" when fixes await review. */
   ensureAgentDataset: () => Promise<void>;
   importModalOpen: boolean;
@@ -227,7 +249,7 @@ interface DatasetContextValue {
   closeImportModal: () => void;
 }
 
-const NAV_IDS: NavView[] = ["workspace", "datasets", "insights", "dictionary", "sandbox", "patient"];
+const NAV_IDS: NavView[] = ["workspace", "datasets", "insights", "dictionary", "sandbox", "patient", "faq"];
 const NAV_KEY = "securequery.nav";
 
 /** Active view lives in the URL hash so refresh, back/forward and shared links work. */
@@ -278,6 +300,7 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
   const [pendingQuestion, setPendingQuestion] = useState<string | null>(null);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const lastSyncedId = useRef<string | null>(null);
+  const askController = useRef<AbortController | null>(null);
   const [pinsById, setPinsById] = useState<Record<string, Pin[]>>({});
   const [storageNotice, setStorageNotice] = useState<string | null>(null);
   // Dataset objects already written to IndexedDB, so unchanged ones are not rewritten.
@@ -468,10 +491,31 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
       datasetId?: string;
       confirmIssues?: boolean;
       acceptedIssueIds?: string[];
+      dictionaryVariableColumn?: string;
+      dictionaryIncludeColumns?: string[];
+      dictionaryDescriptions?: Record<string, string>;
+      onProgress?: (fraction: number) => void;
     }) => {
-      const parsed = parseCsvText(input.cohortText, input.cohortFileName);
+      const parsed = await parseCsvTextAsync(input.cohortText, input.cohortFileName, input.onProgress);
       const datasetId = input.datasetId ?? parsed.id;
-      const dictionary = parseDataDictionaryCsv(input.dictionaryText);
+      // The dictionary may use any layout: its structure is detected here and sent on in one standard form.
+      let dictionaryTable = null;
+      try {
+        dictionaryTable = input.dictionaryText.trim() ? readTable(input.dictionaryText) : null;
+      } catch {
+        dictionaryTable = null;
+      }
+      const dictionaryProposal = proposeDictionary(
+        dictionaryTable,
+        parsed.columns.map((c) => c.name),
+        Object.fromEntries(parsed.columns.map((c) => [c.name, c.kind])),
+        { variableColumn: input.dictionaryVariableColumn, includeColumns: input.dictionaryIncludeColumns },
+      );
+      const dictionary = applyDescriptions(
+        dictionaryProposal.entries,
+        input.dictionaryDescriptions ?? {},
+        Object.fromEntries(parsed.columns.map((c) => [c.name, c.kind])),
+      );
       const { missingInDictionary, extraInDictionary } =
         validateDictionaryAgainstColumns(
           dictionary,
@@ -487,7 +531,7 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
       };
       const response = await syncDatasetToSqlAgent(dataset, {
         cohortCsv: input.cohortText,
-        dictionaryCsv: input.dictionaryText,
+        dictionaryCsv: serializeDictionaryToCsv(dataset),
       }, {
         confirmIssues: input.confirmIssues,
         acceptedIssueIds: input.acceptedIssueIds,
@@ -504,29 +548,22 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
           `Dictionary has ${extraInDictionary.length} extra variable(s) not in cohort: ${extraInDictionary.join(", ")}`,
         );
       }
-      if (response.confirmation_required) {
-        return {
-          warnings,
-          datasetId,
-          confirmationRequired: true,
-          issues: response.issues ?? [],
-        };
+      // Flagged values must be reviewed by the clinician before the dataset can be queried.
+      // Clean data mounts straight away.
+      const decision = decideImport(response);
+      if (!decision.mount) {
+        return { warnings, datasetId, confirmationRequired: true, issues: decision.issues };
       }
 
       const confirmedDataset = applyConfirmedIssues(
         dataset,
-        response.issues ?? [],
+        decision.issues,
         input.acceptedIssueIds ?? [],
       );
       const mountedDataset = { ...confirmedDataset, prepReviewed: true };
       mountDataset(mountedDataset);
       lastSyncedId.current = datasetId;
-      return {
-        warnings,
-        datasetId,
-        confirmationRequired: false,
-        issues: response.issues ?? [],
-      };
+      return { warnings, datasetId, confirmationRequired: false, issues: decision.issues };
     },
     [mountDataset],
   );
@@ -548,30 +585,52 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
 
       setAgentProgress(null);
       setPendingQuestion(trimmed);
+      const controller = new AbortController();
+      askController.current = controller;
       try {
+        // Check the agent first so an offline server doesn't leave the chat waiting
+        // before the no-answer card is shown.
+        const agentReachable = await fetch("/api/agent/health", { cache: "no-store", signal: controller.signal })
+          .then((res) => (res.ok ? res.json() : null))
+          .then((data: { reachable?: boolean } | null) => Boolean(data?.reachable))
+          .catch(() => false);
+        if (controller.signal.aborted) return;
+        if (!agentReachable) throw new Error("AGENT_OFFLINE");
         await ensureAgentDataset();
+        if (controller.signal.aborted) return;
         const history = buildConversationHistory(thread, trimmed);
-        const result = await querySqlAgentStream(
-          activeDataset.id,
-          trimmed,
-          (message, phase) => setAgentProgress({ message, phase }),
-          history,
-        );
+        const run = () =>
+          querySqlAgentStream(
+            activeDataset.id,
+            trimmed,
+            (message, phase) => setAgentProgress({ message, phase }),
+            history,
+            { signal: controller.signal },
+          );
+        let result;
+        try {
+          result = await run();
+        } catch (err) {
+          // The backend forgets datasets when it restarts: send it again and retry once.
+          if (controller.signal.aborted || !(err instanceof Error && err.message.includes("not mounted"))) throw err;
+          const response = await syncDatasetToSqlAgent(activeDataset);
+          if (response.confirmation_required) throw new Error("DATA_REVIEW_REQUIRED");
+          lastSyncedId.current = activeDataset.id;
+          result = await run();
+        }
+        if (controller.signal.aborted) return;
         setThread((prev) => [...prev, result]);
       } catch (err) {
+        // A stopped analysis leaves no answer behind and does not fall back to the offline parser.
+        if (controller.signal.aborted) return;
         if (err instanceof Error && err.message === "DATA_REVIEW_REQUIRED") {
           setThread((prev) => [...prev, dataReviewRequiredResult(trimmed)]);
         } else {
-          const fallback = runDeterministicQuery(activeDataset, trimmed);
-          setThread((prev) => [
-            ...prev,
-            {
-              ...fallback,
-              interpretation: `${fallback.interpretation} (SQL agent unavailable, local deterministic parser used.)`,
-            },
-          ]);
+          // Never show an unchecked local calculation in place of a checked answer.
+          setThread((prev) => [...prev, agentUnavailableResult(trimmed)]);
         }
       } finally {
+        if (askController.current === controller) askController.current = null;
         setAgentBusy(false);
         setAgentProgress(null);
         setPendingQuestion(null);
@@ -579,6 +638,8 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
     },
     [activeDataset, thread, ensureAgentDataset],
   );
+
+  const stopAsk = useCallback(() => askController.current?.abort(), []);
 
   const value: DatasetContextValue = {
     datasets,
@@ -602,6 +663,7 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
     agentProgress,
     pendingQuestion,
     ask,
+    stopAsk,
     ensureAgentDataset,
     importModalOpen,
     openImportModal: () => setImportModalOpen(true),

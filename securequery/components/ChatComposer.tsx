@@ -1,0 +1,162 @@
+"use client";
+
+import { useLayoutEffect, type RefObject } from "react";
+import { ArrowUp, Pin, Square, X } from "lucide-react";
+import type { Pin as PinItem } from "@/lib/persist";
+
+const MAX_HEIGHT_PX = 168;
+
+/**
+ * The question box: one rounded field that grows with its text. Enter sends, Shift+Enter adds a line,
+ * Escape stops a running analysis, and the send button turns into Stop while it runs.
+ */
+export function ChatComposer({
+  value,
+  onChange,
+  onSubmit,
+  busy,
+  onStop,
+  inputRef,
+  pins,
+  suggestions = [],
+  onAsk,
+  onUnpin,
+  pinsPersist,
+  placeholder = "Ask a question",
+  hint = "Enter to send · Shift+Enter for a new line · / to focus",
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  onSubmit: (question: string) => void;
+  busy: boolean;
+  onStop: () => void;
+  inputRef: RefObject<HTMLTextAreaElement | null>;
+  pins: PinItem[];
+  /** Starter questions, shown as chips above the box. */
+  suggestions?: string[];
+  onAsk: (question: string) => void;
+  onUnpin: (question: string) => void;
+  pinsPersist: boolean;
+  placeholder?: string;
+  hint?: string;
+}) {
+  // Grow to fit the text, up to a cap, then scroll inside the box.
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, MAX_HEIGHT_PX)}px`;
+  }, [value, inputRef]);
+
+  const canSend = value.trim().length > 0 && !busy;
+
+  return (
+    <div className="border-t border-[#e6e4eb] bg-white px-3 pb-3 pt-2.5">
+      {pins.length > 0 && (
+        <div className="mb-2.5">
+          <p className="mb-1 flex items-center gap-1 text-[12px] font-medium text-[#55525e]">
+            <Pin className="h-3 w-3" aria-hidden /> Pinned
+            {!pinsPersist && (
+              <span className="font-normal text-[#6b6875]"> · this session only. Remember the dataset to keep them.</span>
+            )}
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {pins.map((pin) => (
+              <span key={pin.id} className="inline-flex max-w-full items-center rounded-md border border-[#c9b8e6] bg-[#f4f0fa]">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onAsk(pin.question)}
+                  title={pin.question}
+                  className="min-w-0 truncate px-2.5 py-1.5 text-left text-[13px] text-[#3b1f66] hover:underline disabled:opacity-50"
+                >
+                  {pin.question}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUnpin(pin.question)}
+                  aria-label={`Unpin: ${pin.question}`}
+                  className="shrink-0 rounded-r-md px-1.5 py-1.5 text-[#6b6875] hover:text-[#1c1a22]"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden />
+                </button>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {suggestions.length > 0 && (
+        <div className="mb-2.5 flex flex-wrap gap-1.5">
+          {suggestions.map((p) => (
+            <button
+              key={p}
+              type="button"
+              disabled={busy}
+              onClick={() => onAsk(p)}
+              className="rounded-full border border-[#e4daf2] bg-[#faf8fd] px-3 py-1.5 text-left text-[13px] text-[#3d3a45] hover:border-[#4e2a84] hover:bg-[#f1ecf8] disabled:opacity-50"
+            >
+              {p}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (canSend) onSubmit(value);
+        }}
+        className="flex items-end gap-2 rounded-xl border border-[#d4d0dd] bg-white py-2 pl-3.5 pr-2 focus-within:border-[#4e2a84] focus-within:ring-1 focus-within:ring-[#4e2a84]"
+      >
+        <textarea
+          ref={inputRef}
+          name="question"
+          rows={1}
+          autoComplete="off"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && busy) {
+              e.preventDefault();
+              onStop();
+              return;
+            }
+            // Enter sends; Shift+Enter is a new line; never send mid-composition (IME).
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              if (canSend) onSubmit(value);
+            }
+          }}
+          placeholder={placeholder}
+          aria-label="Ask a question"
+          className="max-h-[168px] min-h-6 flex-1 resize-none bg-transparent py-1 text-[14px] leading-6 text-[#1c1a22] outline-none placeholder:text-[#6b6875]"
+        />
+        {busy ? (
+          <button
+            type="button"
+            onClick={onStop}
+            aria-label="Stop analysis"
+            title="Stop (Esc)"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#1c1a22] text-white hover:bg-[#3d3a45] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4e2a84]"
+          >
+            <Square className="h-3.5 w-3.5 fill-current" aria-hidden />
+          </button>
+        ) : (
+          <button
+            type="submit"
+            disabled={!canSend}
+            aria-label="Send question"
+            title="Send (Enter)"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#4e2a84] text-white hover:bg-[#3b1f66] disabled:bg-[#d4d0dd] disabled:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4e2a84]"
+          >
+            <ArrowUp className="h-4 w-4" strokeWidth={2.5} aria-hidden />
+          </button>
+        )}
+      </form>
+      <p className="mt-1.5 px-1 text-[12px] text-[#6b6875]">
+        {hint}
+      </p>
+    </div>
+  );
+}

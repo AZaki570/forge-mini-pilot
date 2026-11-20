@@ -3,12 +3,13 @@
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, type Completion } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { PostgreSQL, sql } from "@codemirror/lang-sql";
-import { bracketMatching, HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { bracketMatching, HighlightStyle, StreamLanguage, syntaxHighlighting } from "@codemirror/language";
 import { Compartment, EditorState, Prec } from "@codemirror/state";
 import { drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers, placeholder } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import { useCodeTheme, type CodeTheme } from "@/lib/codeThemes";
+import { pythonParser } from "@/lib/pythonSandboxHighlight";
 import type { SandboxSchema } from "@/lib/sandbox";
 
 export interface SqlEditorHandle {
@@ -23,7 +24,10 @@ export function quoteIdentifier(name: string): string {
   return SIMPLE_IDENT.test(name) ? name : `"${name.replace(/"/g, '""')}"`;
 }
 
-function languageFor(schema: SandboxSchema | null) {
+export type EditorLanguage = "sql" | "python";
+
+function languageFor(schema: SandboxSchema | null, language: EditorLanguage) {
+  if (language === "python") return StreamLanguage.define(pythonParser);
   const columns: Completion[] = (schema?.columns ?? []).map((c) => ({
     label: c.name,
     apply: quoteIdentifier(c.name),
@@ -99,11 +103,13 @@ export const SqlEditor = forwardRef<
     onRun: (text: string) => void;
     onFormat: (text: string) => void;
     schema: SandboxSchema | null;
+    /** Fixed for the life of the component: remount (change `key`) to switch language. */
+    language?: EditorLanguage;
   }
->(function SqlEditor({ value, onChange, onRun, onFormat, schema }, ref) {
+>(function SqlEditor({ value, onChange, onRun, onFormat, schema, language = "sql" }, ref) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
-  const language = useRef(new Compartment());
+  const languageSlot = useRef(new Compartment());
   const look = useRef(new Compartment());
   const codeTheme = useCodeTheme();
   // Latest callbacks, read from inside editor keybindings so the editor is created once.
@@ -111,7 +117,7 @@ export const SqlEditor = forwardRef<
   useEffect(() => {
     cb.current = { onChange, onRun, onFormat };
   });
-  const initial = useRef({ value, schema, theme: codeTheme });
+  const initial = useRef({ value, schema, theme: codeTheme, language });
 
   useEffect(() => {
     if (!host.current) return;
@@ -128,8 +134,8 @@ export const SqlEditor = forwardRef<
           bracketMatching(),
           closeBrackets(),
           autocompletion({ icons: false }),
-          language.current.of(languageFor(initial.current.schema)),
-          placeholder("SELECT … FROM patients"),
+          languageSlot.current.of(languageFor(initial.current.schema, initial.current.language)),
+          placeholder(initial.current.language === "python" ? "result = patients.describe()" : "SELECT … FROM patients"),
           look.current.of(themeExtensions(initial.current.theme)),
           Prec.highest(
             keymap.of([
@@ -139,7 +145,7 @@ export const SqlEditor = forwardRef<
           ),
           keymap.of([...closeBracketsKeymap, ...completionKeymap, ...historyKeymap, ...defaultKeymap]),
           EditorView.contentAttributes.of({
-            "aria-label": "SQL editor. Press Command or Control plus Enter to run.",
+            "aria-label": `${initial.current.language === "python" ? "Python" : "SQL"} editor. Press Command or Control plus Enter to run.`,
             spellcheck: "false",
             autocapitalize: "off",
             autocorrect: "off",
@@ -166,7 +172,7 @@ export const SqlEditor = forwardRef<
   }, [value]);
 
   useEffect(() => {
-    view.current?.dispatch({ effects: language.current.reconfigure(languageFor(schema)) });
+    view.current?.dispatch({ effects: languageSlot.current.reconfigure(languageFor(schema, initial.current.language)) });
   }, [schema]);
 
   useEffect(() => {

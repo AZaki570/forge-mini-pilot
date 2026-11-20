@@ -1,3 +1,4 @@
+import { numericColumn } from "./datasetInsights";
 import type { EChartsOption } from "echarts";
 import {
   CHART_COLORS,
@@ -28,6 +29,8 @@ export interface AutoChartSpec {
   howToRead: string;
   /** Higher = more worth showing. Used for ranking only. */
   score: number;
+  /** Columns the chart uses. */
+  columns: string[];
   /** Grouping column, so the page can avoid showing the same split over and over. */
   group?: string;
   height: number;
@@ -53,8 +56,11 @@ interface ColumnFacts {
   name: string;
   kind: "continuous" | "categorical";
   isBinary: boolean;
+  /** Distinct values and counts. Numeric columns stop adding new values past 200, since only "many" matters. */
   values: Map<string, number>;
   numericN: number;
+  /** Rows with a value. */
+  filled: number;
 }
 
 /** Profile every column once: type, binary-ness, distinct values. */
@@ -62,11 +68,21 @@ function profileColumns(dataset: Dataset): ColumnFacts[] {
   return dataset.columns.map((c) => {
     const values = new Map<string, number>();
     let numericN = 0;
+    let filled = 0;
+    const capped = c.kind === "continuous";
     for (const row of dataset.rows) {
       const v = row[c.name];
       if (isBlank(v)) continue;
+      filled++;
+      // A numeric column with over 200 distinct values only needs "many": skip the string keys from here on.
+      if (capped && values.size > 200) {
+        if (typeof v === "number" ? Number.isFinite(v) : Number.isFinite(Number(v))) numericN++;
+        continue;
+      }
       const key = String(v);
-      values.set(key, (values.get(key) ?? 0) + 1);
+      const seen = values.get(key);
+      if (seen !== undefined) values.set(key, seen + 1);
+      else if (!capped || values.size <= 200) values.set(key, 1);
       if (Number.isFinite(Number(v))) numericN++;
     }
     const keys = [...values.keys()].map((k) => k.toLowerCase());
@@ -75,7 +91,7 @@ function profileColumns(dataset: Dataset): ColumnFacts[] {
       c.kind === "categorical" &&
       keys.length === 2 &&
       keys.every((k) => ["yes", "no", "true", "false", "y", "n"].includes(k));
-    return { name: c.name, kind: c.kind, isBinary: binaryNumeric || binaryText, values, numericN };
+    return { name: c.name, kind: c.kind, isBinary: binaryNumeric || binaryText, values, numericN, filled };
   });
 }
 
@@ -134,30 +150,89 @@ function groupComparisons(dataset: Dataset, facts: ColumnFacts[]): AutoChartSpec
   );
   const candidates: { measure: string; group: string; eta: number; groups: Map<string, number[]> }[] = [];
 
+  // Score every pair from running sums (no arrays); only the few that get drawn collect their values below.
+  const numbers = new Map<string, Float64Array>();
+  for (const m of measures) numbers.set(m.name, numericColumn(dataset.rows, m.name));
+  const scored: { measure: string; group: string; eta: number }[] = [];
   for (const g of groupers) {
+    const codes = new Map<string, number>();
+    const code = new Int32Array(dataset.rows.length).fill(-1);
+    for (let i = 0; i < dataset.rows.length; i++) {
+      const gv = dataset.rows[i]![g.name];
+      if (isBlank(gv)) continue;
+      const key = String(gv);
+      let k = codes.get(key);
+      if (k === undefined) {
+        k = codes.size;
+        codes.set(key, k);
+      }
+      code[i] = k;
+    }
+    const K = codes.size;
     for (const m of measures) {
-      const groups = new Map<string, number[]>();
-      for (const row of dataset.rows) {
-        if (isBlank(row[g.name]) || isBlank(row[m.name])) continue;
-        const v = Number(row[m.name]);
-        if (!Number.isFinite(v)) continue;
-        const key = String(row[g.name]);
-        const arr = groups.get(key) ?? [];
-        arr.push(v);
-        groups.set(key, arr);
+      const y = numbers.get(m.name)!;
+      const n = new Float64Array(K);
+      const sum = new Float64Array(K);
+      let total = 0;
+      let totalN = 0;
+      for (let i = 0; i < y.length; i++) {
+        const c = code[i]!;
+        const v = y[i]!;
+        if (c < 0 || v !== v) continue;
+        n[c]!++;
+        sum[c]! += v;
       }
-      for (const [k, arr] of groups) if (arr.length < MIN_GROUP_N) groups.delete(k);
-      if (groups.size < 2) continue;
-      const all = [...groups.values()].flat();
-      const mean = all.reduce((s, v) => s + v, 0) / all.length;
-      const sst = all.reduce((s, v) => s + (v - mean) ** 2, 0);
-      if (sst === 0) continue;
+      const keep: number[] = [];
+      for (let k = 0; k < K; k++) {
+        if (n[k]! >= MIN_GROUP_N) {
+          keep.push(k);
+          total += sum[k]!;
+          totalN += n[k]!;
+        }
+      }
+      if (keep.length < 2) continue;
+      const mean = total / totalN;
       let ssb = 0;
-      for (const arr of groups.values()) {
-        const gm = arr.reduce((s, v) => s + v, 0) / arr.length;
-        ssb += arr.length * (gm - mean) ** 2;
+      for (const k of keep) ssb += n[k]! * (sum[k]! / n[k]! - mean) ** 2;
+      let sst = 0;
+      const live = new Uint8Array(K);
+      for (const k of keep) live[k] = 1;
+      for (let i = 0; i < y.length; i++) {
+        const c = code[i]!;
+        const v = y[i]!;
+        if (c < 0 || v !== v || !live[c]) continue;
+        sst += (v - mean) ** 2;
       }
-      candidates.push({ measure: m.name, group: g.name, eta: ssb / sst, groups });
+      if (sst === 0) continue;
+      scored.push({ measure: m.name, group: g.name, eta: ssb / sst });
+    }
+  }
+  const collect = (measure: string, group: string) => {
+    const groups = new Map<string, number[]>();
+    for (const row of dataset.rows) {
+      if (isBlank(row[group]) || isBlank(row[measure])) continue;
+      const v = Number(row[measure]);
+      if (!Number.isFinite(v)) continue;
+      const key = String(row[group]);
+      const arr = groups.get(key) ?? [];
+      arr.push(v);
+      groups.set(key, arr);
+    }
+    for (const [k, arr] of groups) if (arr.length < MIN_GROUP_N) groups.delete(k);
+    return groups;
+  };
+  // Same ranking and selection as before, then fetch the values for the winners only.
+  scored.sort((a, b) => b.eta - a.eta);
+  {
+    const usedM = new Set<string>();
+    const useG = new Map<string, number>();
+    for (const c of scored) {
+      if (c.eta < 0.02) break;
+      if (usedM.has(c.measure) || (useG.get(c.group) ?? 0) >= 2) continue;
+      usedM.add(c.measure);
+      useG.set(c.group, (useG.get(c.group) ?? 0) + 1);
+      candidates.push({ ...c, groups: collect(c.measure, c.group) });
+      if (candidates.length === 3) break;
     }
   }
 
@@ -197,6 +272,7 @@ function groupComparisons(dataset: Dataset, facts: ColumnFacts[]): AutoChartSpec
     const gName = readable(c.group);
     return {
       id: `cmp-${c.measure}-${c.group}`,
+      columns: [c.measure, c.group],
       kind: "group-comparison" as const,
       title: `Does ${mName} differ by ${gName}?`,
       takeaway: `Median ${mName} is highest for ${top.name} (${formatNumber(quantile(top.arr, 0.5))}) and lowest for ${bottom.name} (${formatNumber(quantile(bottom.arr, 0.5))}). ${gName} accounts for ${strength} share of the variation (${formatNumber(c.eta * 100)}%).`,
@@ -333,6 +409,7 @@ function outcomeRates(dataset: Dataset, facts: ColumnFacts[]): AutoChartSpec[] {
     const gName = readable(c.group);
     out.push({
       id: `rate-${c.flag}-${c.group}`,
+      columns: [c.flag, c.group],
       kind: "rate",
       title: `How often does ${fName} happen, by ${gName}?`,
       takeaway: `${top.name} has the highest rate (${formatNumber(top.rate * 100)}%) and ${bottom.name} the lowest (${formatNumber(bottom.rate * 100)}%), against ${formatNumber(c.overall * 100)}% overall. Groups with fewer than 10 records are left out.`,
@@ -397,6 +474,7 @@ function activityOverTime(dataset: Dataset, facts: ColumnFacts[]): AutoChartSpec
   return [
     {
       id: `trend-${best.name}`,
+      columns: [best.name],
       kind: "trend",
       title: `How do records change over time?`,
       takeaway: `Records per ${unit} by ${dName}: busiest ${periods[peakIdx]} (${series[peakIdx]}), quietest ${periods[lowIdx]} (${series[lowIdx]}). The first and last ${unit} may be partial.`,
@@ -486,6 +564,7 @@ function compositions(dataset: Dataset, facts: ColumnFacts[]): AutoChartSpec[] {
     const cName = readable(c.colCol);
     out.push({
       id: `mix-${c.rowCol}-${c.colCol}`,
+      columns: [c.rowCol, c.colCol],
       kind: "composition",
       title: `What is the ${cName} mix within each ${rName}?`,
       takeaway: `${c.cols[best.ci]} makes up ${formatNumber(best.hi * 100)}% of ${c.rows[best.hiRow]} but ${formatNumber(best.lo * 100)}% of ${c.rows[best.loRow]}, the biggest gap among the ${cName} groups.`,
@@ -578,6 +657,7 @@ function ageBandOutcomes(dataset: Dataset, facts: ColumnFacts[]): AutoChartSpec[
       const fName = readable(c.flag);
       return {
         id: `age-${c.flag}`,
+        columns: [c.flag, age.name],
         kind: "age-band" as const,
         title: `How does ${fName} vary with age?`,
         takeaway: `The rate is highest at ages ${top.name} (${formatNumber(top.rate * 100)}%) and lowest at ${low.name} (${formatNumber(low.rate * 100)}%), against ${formatNumber(c.overall * 100)}% overall. Age bands with fewer than 10 records are left out.`,
@@ -644,6 +724,7 @@ function measureByDay(dataset: Dataset, facts: ColumnFacts[]): AutoChartSpec[] {
       const dName = readable(dayCol.name);
       return {
         id: `day-${c.measure}`,
+        columns: [c.measure, dayCol.name],
         kind: "by-day" as const,
         title: `How does ${mName} change across ${dName}?`,
         takeaway: `The daily average moves from ${formatNumber(first)} on day ${c.days[0]} to ${formatNumber(last)} on day ${c.days[c.days.length - 1]}, ${last >= first ? "up" : "down"} ${formatNumber(Math.abs(((last - first) / (first || 1)) * 100))}%. Later days include fewer patients, so they move around more.`,
@@ -683,7 +764,7 @@ function measureByDay(dataset: Dataset, facts: ColumnFacts[]): AutoChartSpec[] {
 function missingnessPatterns(dataset: Dataset, facts: ColumnFacts[]): AutoChartSpec[] {
   const n = dataset.rows.length;
   const gappy = facts.filter((f) => {
-    const filled = [...f.values.values()].reduce((a, b) => a + b, 0);
+    const filled = f.filled;
     const missing = 1 - filled / n;
     return missing >= 0.05 && missing <= 0.95 && !ID_LIKE.test(f.name);
   });
@@ -728,6 +809,7 @@ function missingnessPatterns(dataset: Dataset, facts: ColumnFacts[]): AutoChartS
       const gName = readable(c.group);
       return {
         id: `miss-${c.variable}-${c.group}`,
+        columns: [c.variable, c.group],
         kind: "missing-pattern" as const,
         title: `Who is missing ${vName}?`,
         takeaway: `${formatNumber(top.rate * 100)}% of ${top.name} records have no ${vName}, against ${formatNumber(low.rate * 100)}% for ${low.name}. When gaps cluster in one group, averages for that variable may not represent everyone.`,
@@ -746,10 +828,10 @@ function missingnessPatterns(dataset: Dataset, facts: ColumnFacts[]): AutoChartS
  * for date columns. Everything is computed locally and ranked by effect size,
  * so a different cohort yields a different set.
  */
-export function generateAutoCharts(dataset: Dataset): AutoChartSpec[] {
-  if (dataset.rows.length < 30) return [];
+/** The seven chart lanes for one dataset, each ranked best first. */
+function lanesFor(dataset: Dataset): AutoChartSpec[][] {
   const facts = profileColumns(dataset);
-  const lanes = [
+  return [
     outcomeRates(dataset, facts),
     groupComparisons(dataset, facts),
     activityOverTime(dataset, facts),
@@ -757,7 +839,33 @@ export function generateAutoCharts(dataset: Dataset): AutoChartSpec[] {
     ageBandOutcomes(dataset, facts),
     measureByDay(dataset, facts),
     missingnessPatterns(dataset, facts),
-  ].map((lane) => [...lane].sort((x, y) => y.score - x.score));
+  ];
+}
+
+/**
+ * Charts picked from the column types. When rows are ICU days, a chart that only involves patient-level columns
+ * (age, sex, an outcome) is drawn from one row per patient so long stays do not count more; charts that involve a
+ * daily measurement use the day rows.
+ */
+export function generateAutoCharts(
+  dataset: Dataset,
+  view?: { dataset: Dataset; fixed: Set<string>; idColumn: string } | null,
+): AutoChartSpec[] {
+  if (dataset.rows.length < 30) return [];
+  let lanes: AutoChartSpec[][];
+  if (view && view.dataset.rows.length >= 30) {
+    const allFixed = (spec: AutoChartSpec) => spec.columns.every((c) => view.fixed.has(c));
+    const rowLanes = lanesFor(dataset).map((lane) => lane.filter((spec) => !allFixed(spec)));
+    const fixedOnly: Dataset = {
+      ...view.dataset,
+      columns: view.dataset.columns.filter((c) => view.fixed.has(c.name)),
+    };
+    const patientLanes = lanesFor(fixedOnly);
+    lanes = rowLanes.map((lane, i) => [...lane, ...(patientLanes[i] ?? [])]);
+  } else {
+    lanes = lanesFor(dataset);
+  }
+  lanes = lanes.map((lane) => [...lane].sort((x, y) => y.score - x.score));
   // Round-robin across kinds so the first view mixes chart types instead of three box plots in a row.
   const out: AutoChartSpec[] = [];
   const groupUse = new Map<string, number>();

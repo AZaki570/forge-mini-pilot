@@ -8,7 +8,7 @@ export interface Finding {
   tone: FindingTone;
   text: string;
   /** Section id on the Insights page that shows the evidence. */
-  section: "quality" | "relationships" | "distributions" | "categories";
+  section: "quality" | "relationships" | "distributions" | "categories" | "groups" | "structure" | "unusual";
 }
 
 const pct = (n: number, digits = 0) => `${fmtNum(n, digits)}%`;

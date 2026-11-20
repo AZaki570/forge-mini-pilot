@@ -1,5 +1,6 @@
 import type { SandboxRun, SandboxSchema } from "./sandbox";
 import { SANDBOX_MAX_ROWS } from "./sandbox";
+import type { PythonInfo, PythonRun } from "./pythonSandbox";
 
 async function readError(res: Response, fallback: string): Promise<Error & { status: number }> {
   let detail = `${fallback} (${res.status})`;
@@ -71,4 +72,31 @@ export async function runVizChart(
   if (!res.ok) throw await readError(res, "Chart run failed");
   const body = (await res.json()) as { image_base64: string; media_type: string };
   return `data:${body.media_type};base64,${body.image_base64}`;
+}
+
+/** Runs the user's own Python in the server's restricted child process. No model is involved. */
+export async function runSandboxPython(
+  datasetId: string,
+  code: string,
+  signal?: AbortSignal,
+): Promise<PythonRun> {
+  const res = await fetch("/api/agent/python/run", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ dataset_id: datasetId, code }),
+    signal,
+  });
+  if (!res.ok) throw await readError(res, "Python run failed");
+  return (await res.json()) as PythonRun;
+}
+
+/** Whether Python mode is on and which modules it allows; null when the server cannot say. */
+export async function fetchPythonInfo(signal?: AbortSignal): Promise<PythonInfo | null> {
+  try {
+    const res = await fetch("/api/agent/python/info", { signal });
+    if (!res.ok) return null;
+    return (await res.json()) as PythonInfo;
+  } catch {
+    return null;
+  }
 }

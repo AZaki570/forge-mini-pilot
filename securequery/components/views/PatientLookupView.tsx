@@ -1,6 +1,7 @@
 "use client";
 
-import { useId, useMemo, useState } from "react";
+import { useDeferredValue, useId, useMemo, useState } from "react";
+import { HeavyGate } from "@/components/HeavyGate";
 import { IdCombobox } from "@/components/IdCombobox";
 import { PatientAnalysis } from "@/components/PatientAnalysis";
 import { Search, SquareTerminal } from "lucide-react";
@@ -8,9 +9,18 @@ import { useDataset } from "@/context/DatasetProvider";
 import { AnalysisChart } from "@/components/AnalysisChart";
 import { NoDatasetPlaceholder } from "@/components/NoDatasetPlaceholder";
 import { codebookForDataset } from "@/lib/codebook";
+import { cached } from "@/lib/heavyCompute";
 import { countMatchingIds, countPatients, findIdColumn, lookupPatient, patientSql, suggestIds } from "@/lib/patientLookup";
 import { sandboxChartResult, stashSandboxDraft, type SandboxRun } from "@/lib/sandbox";
 import type { Dataset, DatasetRecord } from "@/lib/types";
+
+const patientCountFor = (dataset: Dataset, idColumn: string) =>
+  cached(`patient-count:${idColumn}`, dataset, (d) => countPatients(d, idColumn));
+
+const preparePatients = (d: Dataset) => {
+  const id = findIdColumn(d);
+  if (id) patientCountFor(d, id);
+};
 
 export function PatientLookupView() {
   const { activeDataset } = useDataset();
@@ -23,7 +33,11 @@ export function PatientLookupView() {
     );
   }
   // Remount per cohort so a typed ID never carries over to a different dataset.
-  return <Lookup key={activeDataset.id} dataset={activeDataset} />;
+  return (
+    <HeavyGate key={activeDataset.id} name="patient-count" dataset={activeDataset} prepare={preparePatients} title="Indexing patients">
+      <Lookup dataset={activeDataset} />
+    </HeavyGate>
+  );
 }
 
 const show = (v: unknown) => (v === "" || v === null || v === undefined ? "—" : String(v));
@@ -37,9 +51,11 @@ function Lookup({ dataset }: { dataset: Dataset }) {
   const [trendColumn, setTrendColumn] = useState<string | null>(null);
 
   const entries = useMemo(() => new Map(codebookForDataset(dataset).map((e) => [e.variable, e])), [dataset]);
-  const patientCount = useMemo(() => (idColumn ? countPatients(dataset, idColumn) : 0), [dataset, idColumn]);
-  const suggestions = useMemo(() => (idColumn ? suggestIds(dataset, idColumn, input, 50) : []), [dataset, idColumn, input]);
-  const matchCount = useMemo(() => (idColumn ? countMatchingIds(dataset, idColumn, input) : 0), [dataset, idColumn, input]);
+  const patientCount = useMemo(() => (idColumn ? patientCountFor(dataset, idColumn) : 0), [dataset, idColumn]);
+  // Typing stays responsive on big cohorts: suggestions scan every row, so they follow a deferred copy of the text.
+  const typed = useDeferredValue(input);
+  const suggestions = useMemo(() => (idColumn ? suggestIds(dataset, idColumn, typed, 50) : []), [dataset, idColumn, typed]);
+  const matchCount = useMemo(() => (idColumn ? countMatchingIds(dataset, idColumn, typed) : 0), [dataset, idColumn, typed]);
   const record = useMemo(
     () => (idColumn && submitted ? lookupPatient(dataset, idColumn, submitted) : null),
     [dataset, idColumn, submitted],

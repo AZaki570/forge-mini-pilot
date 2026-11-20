@@ -6,7 +6,8 @@ export type NavView =
   | "insights"
   | "dictionary"
   | "sandbox"
-  | "patient";
+  | "patient"
+  | "faq";
 
 export type ChartKind =
   | "BAR"
@@ -63,6 +64,40 @@ export interface KpiCell {
   sub?: string;
 }
 
+/** Result of the backend's independent second check (separate from SQL verification). */
+export interface CrossCheckMethod {
+  name: string;
+  kind: "sql_agent" | "pandas_check" | "pandas_writer" | "sql_check";
+  outcome: "answered" | "failed";
+  detail: string | null;
+  unit: string | null;
+  shape: "single value" | "table" | null;
+  rows: number | null;
+  columns_used: string[];
+  assumptions: string[];
+  /** The SQL or pandas code that ran. */
+  code: string | null;
+}
+
+export interface CrossCheckRound {
+  round: number;
+  category: string;
+  summary: string;
+}
+
+export interface CrossCheckResult {
+  status: "agreed" | "disagreed" | "not_checked";
+  reason: string | null;
+  rounds: number;
+  /** Everything below is only present when the answer could not be verified, and never holds result values. */
+  category?: string | null;
+  explanation?: string | null;
+  methods?: CrossCheckMethod[];
+  attempts?: CrossCheckRound[];
+  suggestions?: string[];
+  note?: string | null;
+}
+
 /** One chart panel; `AnalysisResult` may include several when the agent suggests multiple views. */
 export interface ChartViewSpec {
   chartKind: ChartKind;
@@ -109,6 +144,11 @@ export interface AnalysisResult {
   pythonCodeSeaborn?: string;
   pythonKind?: ChartKind;
   presentationSpec?: Record<string, unknown>;
+  crossCheck?: CrossCheckResult | null;
+  /** The answer's SQL on its own, for saving a verified example. */
+  answerSql?: string | null;
+  /** Server-side id of an answer both checks agreed on; needed to rate it. */
+  answerId?: string | null;
   /** When set, inspector shows one chart per entry (same `chartData` as the parent). */
   chartViews?: ChartViewSpec[];
   taskType?: "both";
@@ -125,6 +165,8 @@ export interface AnalysisResult {
 }
 
 export interface EmpiricalProfile {
+  /** Counted per patient (fixed within a patient) or per ICU day (one row). Unset when rows are not repeated. */
+  basis?: "patients" | "days";
   kind: ColumnKind;
   n: number;
   missing: number;

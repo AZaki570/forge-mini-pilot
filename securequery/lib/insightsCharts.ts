@@ -6,6 +6,7 @@ import type {
   CorrelationPair,
   MissingnessRow,
 } from "./datasetInsights";
+import { shortName } from "./axisLabel";
 import {
   CHART_COLORS,
   CHART_FONT,
@@ -132,7 +133,11 @@ export function correlationBarsOption(pairs: CorrelationPair[]): EChartsOption {
       ...TOOLTIP,
       trigger: "axis",
       axisPointer: { type: "shadow" },
-      valueFormatter: (v) => `r = ${formatNumber(Number(v))}`,
+      formatter: (params: unknown) => {
+        const p = (params as { dataIndex: number }[])[0]!;
+        const pair = pairs[p.dataIndex]!;
+        return `${pair.varA} / ${pair.varB}<br/>r = ${formatNumber(pair.r)}`;
+      },
     },
     grid: { top: 8, right: 40, bottom: 24, left: 8, containLabel: true },
     xAxis: { ...valueAxis, min: -1, max: 1 },
@@ -140,7 +145,14 @@ export function correlationBarsOption(pairs: CorrelationPair[]): EChartsOption {
       type: "category",
       inverse: true,
       data: pairs.map((p) => `${p.varA} / ${p.varB}`),
-      axisLabel: { fontSize: 12, color: CHART_INK, width: 190, overflow: "truncate" },
+      axisLabel: {
+        fontSize: 12,
+        color: CHART_INK,
+        formatter: (v: string) => {
+          const [a = "", b = ""] = v.split(" / ");
+          return `${shortName(a, 13)} / ${shortName(b, 13)}`;
+        },
+      },
       axisLine: { lineStyle: { color: "#cfc9df" } },
       axisTick: { show: false },
     },
@@ -179,11 +191,17 @@ export function correlationHeatmapOption(matrix: CorrelationMatrix): EChartsOpti
         return `${matrix.variables[v[1]]} / ${matrix.variables[v[0]]}<br/>r = ${formatNumber(v[2])}`;
       },
     },
-    grid: { top: 8, right: 16, bottom: 56, left: 8, containLabel: true },
+    grid: { top: 8, right: 16, bottom: 64, left: 8, containLabel: true },
     xAxis: {
       type: "category",
       data: matrix.variables,
-      axisLabel: { fontSize: 11, color: CHART_MUTED, rotate: 35, width: 90, overflow: "truncate" },
+      axisLabel: {
+        fontSize: 11,
+        color: CHART_MUTED,
+        rotate: 45,
+        interval: 0,
+        formatter: (v: string) => shortName(v, 14),
+      },
       axisTick: { show: false },
       axisLine: { show: false },
       splitArea: { show: false },
@@ -192,7 +210,7 @@ export function correlationHeatmapOption(matrix: CorrelationMatrix): EChartsOpti
       type: "category",
       inverse: true,
       data: matrix.variables,
-      axisLabel: { fontSize: 11, color: CHART_MUTED, width: 110, overflow: "truncate" },
+      axisLabel: { fontSize: 11, color: CHART_MUTED, interval: 0, formatter: (v: string) => shortName(v, 16) },
       axisTick: { show: false },
       axisLine: { show: false },
     },
@@ -256,8 +274,8 @@ export function scatterOption(
     ...base,
     tooltip: { ...TOOLTIP, trigger: "item", valueFormatter: (v) => formatNumber(Number(v)) },
     grid: { top: 16, right: 20, bottom: 44, left: 8, containLabel: true },
-    xAxis: { ...valueAxis, scale: true, name: xName, nameLocation: "middle", nameGap: 28, nameTextStyle: { color: CHART_MUTED, fontSize: 12 }, splitLine: { show: false } },
-    yAxis: { ...valueAxis, scale: true, name: yName, nameLocation: "end", nameTextStyle: { color: CHART_MUTED, fontSize: 12, align: "left" } },
+    xAxis: { ...valueAxis, scale: true, name: shortName(xName, 40), nameLocation: "middle", nameGap: 28, nameTextStyle: { color: CHART_MUTED, fontSize: 12 }, splitLine: { show: false } },
+    yAxis: { ...valueAxis, scale: true, name: shortName(yName, 40), nameLocation: "end", nameTextStyle: { color: CHART_MUTED, fontSize: 12, align: "left" } },
     series: [
       {
         type: "scatter",
@@ -316,6 +334,92 @@ export function histogramOption(summary: Pick<ContinuousSummary, "histogram">): 
   };
 }
 
+export function prevalenceOption(rows: { variable: string; ratePct: number; n: number }[]): EChartsOption {
+  const shown = rows.slice(0, 12);
+  return {
+    ...base,
+    tooltip: {
+      ...TOOLTIP,
+      trigger: "axis",
+      axisPointer: { type: "shadow" },
+      formatter: (params: unknown) => {
+        const p = (params as { dataIndex: number }[])[0]!;
+        const r = shown[p.dataIndex]!;
+        return `${r.variable}<br/>${formatNumber(r.ratePct)}% yes (n ${formatNumber(r.n)})`;
+      },
+    },
+    grid: { top: 4, right: 56, bottom: 4, left: 8, containLabel: true },
+    xAxis: { ...valueAxis, show: false, min: 0, max: 100 },
+    yAxis: {
+      type: "category",
+      inverse: true,
+      data: shown.map((r) => r.variable),
+      axisLabel: { fontSize: 12, color: CHART_INK, formatter: (v: string) => shortName(v, 22) },
+      axisLine: { show: false },
+      axisTick: { show: false },
+    },
+    series: [
+      {
+        type: "bar",
+        barMaxWidth: 18,
+        data: shown.map((r) => ({ value: r.ratePct, itemStyle: { color: CHART_COLORS[0], borderRadius: [0, 4, 4, 0] } })),
+        label: barLabel((v) => `${formatNumber(Number(v))}%`),
+      },
+    ],
+  };
+}
+
+export interface RankedBar {
+  label: string;
+  value: number;
+  /** Full text for the hover tooltip. */
+  tip?: string;
+  color?: string;
+}
+
+/** Horizontal bars ranked top to bottom, with long labels shortened from the middle. */
+export function rankedBarsOption(
+  rows: RankedBar[],
+  opts: { min?: number; max?: number; format?: (v: number) => string; labelChars?: number } = {},
+): EChartsOption {
+  const fmt = opts.format ?? ((v: number) => formatNumber(v));
+  const chars = opts.labelChars ?? 24;
+  return {
+    ...base,
+    tooltip: {
+      ...TOOLTIP,
+      trigger: "axis",
+      axisPointer: { type: "shadow" },
+      formatter: (params: unknown) => {
+        const p = (params as { dataIndex: number }[])[0]!;
+        const r = rows[p.dataIndex]!;
+        return r.tip ?? `${r.label}<br/>${fmt(r.value)}`;
+      },
+    },
+    grid: { top: 4, right: 64, bottom: 4, left: 8, containLabel: true },
+    xAxis: { ...valueAxis, show: false, min: opts.min, max: opts.max },
+    yAxis: {
+      type: "category",
+      inverse: true,
+      data: rows.map((r) => r.label),
+      axisLabel: { fontSize: 12, color: CHART_INK, interval: 0, formatter: (v: string) => shortName(v, chars) },
+      axisLine: { show: opts.min !== undefined && opts.min < 0, lineStyle: { color: "#cfc9df" } },
+      axisTick: { show: false },
+    },
+    series: [
+      {
+        type: "bar",
+        barMaxWidth: 18,
+        data: rows.map((r) => ({
+          value: r.value,
+          itemStyle: { color: r.color ?? CHART_COLORS[0], borderRadius: r.value >= 0 ? [0, 4, 4, 0] : [4, 0, 0, 4] },
+        })),
+        label: barLabel((v) => fmt(Number(v))),
+      },
+    ],
+  };
+}
+
 export function categoryOption(cat: CategoricalBreakdown): EChartsOption {
   return {
     ...base,
@@ -335,7 +439,7 @@ export function categoryOption(cat: CategoricalBreakdown): EChartsOption {
       type: "category",
       inverse: true,
       data: cat.categories.map((c) => c.value),
-      axisLabel: { fontSize: 12, color: CHART_INK, width: 120, overflow: "truncate" },
+      axisLabel: { fontSize: 12, color: CHART_INK, formatter: (v: string) => shortName(v, 20) },
       axisLine: { show: false },
       axisTick: { show: false },
     },

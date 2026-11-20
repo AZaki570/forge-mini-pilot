@@ -1,7 +1,7 @@
 "use client";
 
 import { BookOpen, FileText, Trash2, Upload, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useDeferredValue, useMemo, useState } from "react";
 import { useDataset } from "@/context/DatasetProvider";
 import { NoDatasetPlaceholder } from "@/components/NoDatasetPlaceholder";
 import { filterRowsBySearch } from "@/lib/csv";
@@ -21,10 +21,12 @@ export function DatasetsView() {
   } = useDataset();
   const [dragOver, setDragOver] = useState(false);
 
+  // Typing stays responsive on big cohorts: the filter runs on a deferred copy of the search text.
+  const deferredSearch = useDeferredValue(search);
   const matches = useMemo(() => {
     if (!activeDataset) return [];
-    return filterRowsBySearch(activeDataset.rows, activeDataset.columns, search);
-  }, [activeDataset, search]);
+    return filterRowsBySearch(activeDataset.rows, activeDataset.columns, deferredSearch);
+  }, [activeDataset, deferredSearch]);
   const filtered = useMemo(() => matches.slice(0, 25), [matches]);
 
   if (!activeDataset) {

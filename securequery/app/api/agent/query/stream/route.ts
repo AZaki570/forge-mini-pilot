@@ -41,6 +41,8 @@ export async function POST(request: Request) {
         ...(body.scope ? { scope: body.scope } : {}),
       }),
       cache: "no-store",
+      // Stop in the browser drops the upstream connection too (the agent run may still finish server-side).
+      signal: request.signal,
     });
 
     if (!upstream.ok || !upstream.body) {

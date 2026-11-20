@@ -1,5 +1,5 @@
 import { pickRecommendedCharts } from "./chartRecommendations";
-import type { AnalysisResult, ChartKind, ChartViewSpec, PrepIssue } from "./types";
+import type { AnalysisResult, ChartKind, ChartViewSpec, CrossCheckResult, PrepIssue } from "./types";
 
 /** JSON shape returned by FastAPI `SQLAgentOutput`. */
 export interface FinalResultPayload {
@@ -27,6 +27,8 @@ export interface FinalResultPayload {
     tables_used?: string[];
     assumptions?: string[];
     verified?: boolean;
+    cross_check?: CrossCheckResult | null;
+    answer_id?: string | null;
   } | null;
   error?: string | null;
   clarification_question?: string | null;
@@ -188,8 +190,11 @@ export function mapAgentResultToAnalysis(
   const presentation = payload.presentation;
   const answer = payload.answer;
   const meta = payload.metadata;
+  const crossCheck = meta?.cross_check ?? null;
+  // A disagreed answer must never show a number, table or chart, even if one was sent.
+  const disagreed = crossCheck?.status === "disagreed";
 
-  const chartData = (data?.rows ?? []).map((row) => {
+  const chartData = (disagreed ? [] : data?.rows ?? []).map((row) => {
     const out: Record<string, string | number | null> = {};
     for (const [k, v] of Object.entries(row)) {
       out[k] =
@@ -210,7 +215,7 @@ export function mapAgentResultToAnalysis(
     for (const [key, value] of Object.entries(row)) out[key] = value ?? "";
     return out;
   });
-  if (tableRows.length === 0 && answer?.value !== undefined && answer.value !== null) {
+  if (!disagreed && tableRows.length === 0 && answer?.value !== undefined && answer.value !== null) {
     tableRows.push({ Answer: String(answer.display_value ?? answer.value) });
   }
 
@@ -243,8 +248,9 @@ export function mapAgentResultToAnalysis(
         ? payload.clarification_question ?? "Clarification required"
         : primary?.chartTitle ?? presentation?.title ?? answer?.title ?? "Query result";
 
-  const interpretation =
-    payload.status === "error"
+  const interpretation = disagreed
+    ? (crossCheck?.reason ?? "Two independent checks did not agree.")
+    : payload.status === "error"
       ? (payload.error ?? "The SQL agent returned an error.")
       : payload.status === "clarification_required"
         ? (payload.clarification_question ?? "")
@@ -277,7 +283,7 @@ export function mapAgentResultToAnalysis(
     },
     {
       label: "Answer",
-      value: answer?.display_value ?? answer?.value?.toString() ?? "—",
+      value: disagreed ? "—" : answer?.display_value ?? answer?.value?.toString() ?? "—",
       sub: answer?.type ?? "—",
     },
   ];
@@ -322,6 +328,9 @@ export function mapAgentResultToAnalysis(
       .filter(Boolean)
       .map((sql, index) => `${index === 0 ? "-- Answer query" : "-- Chart data query"}\n${sql}`)
       .join("\n\n") || "-- no sql returned",
+    crossCheck,
+    answerSql: meta?.sql ?? null,
+    answerId: meta?.answer_id ?? null,
     methodology: {
       testName: "SQL agent (LangGraph)",
       testStatistic: meta?.verified ? "executed" : "—",
@@ -329,6 +338,85 @@ export function mapAgentResultToAnalysis(
       variableRoles: meta?.assumptions?.join("; ") || "See agent assumptions",
     },
   };
+}
+
+/**
+ * Shown when the checked answer could not be produced (service down, dropped stream).
+ * Never falls back to an unchecked calculation: no number, table or chart.
+ */
+export function agentUnavailableResult(question: string): AnalysisResult {
+  return {
+    id: `unavailable-${Date.now()}`,
+    question,
+    headline: "I couldn't get a checked answer",
+    interpretation:
+      "The analysis service didn't respond, so no numbers are shown. Please try again in a moment.",
+    kpis: [
+      { label: "Status", value: "—", sub: "not checked" },
+      { label: "Rows", value: "—" },
+      { label: "Tables", value: "—" },
+      { label: "Answer", value: "—" },
+    ],
+    chartKind: "BAR",
+    compatibleCharts: [],
+    chartXKey: "x",
+    chartYKey: "y",
+    chartData: [],
+    tableColumns: [],
+    tableRows: [],
+    sql: "-- no sql returned",
+    crossCheck: { status: "not_checked", reason: null, rounds: 0 },
+    methodology: {
+      testName: "SQL agent (LangGraph)",
+      testStatistic: "—",
+      degreesOfFreedom: "—",
+      variableRoles: "—",
+    },
+  };
+}
+
+/** Thumbs up/down is only offered on answers both checks agreed on (the server gave them an id). */
+export function canRate(result: AnalysisResult): boolean {
+  return result.crossCheck?.status === "agreed" && Boolean(result.answerId);
+}
+
+/**
+ * Thumbs up saves a verified example; thumbs down goes to the data team.
+ * Sends only the server's answer id: the server decides what was checked.
+ */
+export async function sendFeedback(input: {
+  answerId: string;
+  rating: "up" | "down";
+  note?: string | null;
+}): Promise<boolean> {
+  try {
+    const res = await fetch("/api/agent/feedback", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ answer_id: input.answerId, rating: input.rating, note: input.note ?? null }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/** Saves the question, reason and SQL for the data team. Never sends result rows. */
+export async function sendDataTeamReport(input: {
+  question: string;
+  reason: string | null;
+  sql: string | null;
+}): Promise<boolean> {
+  try {
+    const res = await fetch("/api/agent/data-team-report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question: input.question, reason: input.reason, sql: input.sql }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
 export interface AgentMountResponse {

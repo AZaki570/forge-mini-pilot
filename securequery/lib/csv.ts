@@ -1,4 +1,4 @@
-import type { ColumnKind, ColumnMeta, Dataset, DatasetRecord } from "./types";
+import type { ColumnMeta, Dataset, DatasetRecord } from "./types";
 import { codebookForDataset } from "./codebook";
 
 function escapeCsvCell(value: string | number): string {
@@ -64,91 +64,7 @@ export function serializeDictionaryToCsv(dataset: Dataset): string {
   return [header, ...lines].join("\n");
 }
 
-function parseCsvLine(line: string): string[] {
-  const out: string[] = [];
-  let cur = "";
-  let inQuotes = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i]!;
-    if (ch === '"') {
-      if (inQuotes && line[i + 1] === '"') {
-        cur += '"';
-        i++;
-      } else {
-        inQuotes = !inQuotes;
-      }
-    } else if (ch === "," && !inQuotes) {
-      out.push(cur.trim());
-      cur = "";
-    } else {
-      cur += ch;
-    }
-  }
-  out.push(cur.trim());
-  return out;
-}
-
-function inferKind(values: (string | number)[]): ColumnKind {
-  let numeric = 0;
-  let total = 0;
-  for (const v of values) {
-    if (v === "" || v === null || v === undefined) continue;
-    total++;
-    const n = typeof v === "number" ? v : Number(v);
-    if (!Number.isNaN(n) && String(v).trim() !== "") numeric++;
-  }
-  if (total === 0) return "categorical";
-  return numeric / total >= 0.85 ? "continuous" : "categorical";
-}
-
-export function parseCsvText(text: string, fileName: string): Dataset {
-  const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
-  if (lines.length < 2) {
-    throw new Error("CSV must include a header and at least one data row.");
-  }
-  const headers = parseCsvLine(lines[0]!);
-  const rawRows: string[][] = lines.slice(1).map(parseCsvLine);
-
-  const rows: DatasetRecord[] = rawRows.map((cells) => {
-    const rec: DatasetRecord = {};
-    headers.forEach((h, i) => {
-      rec[h] = cells[i] ?? "";
-    });
-    return rec;
-  });
-
-  const columns: ColumnMeta[] = headers.map((name) => {
-    const colValues = rows.map((r) => r[name] ?? "");
-    const kind = inferKind(colValues);
-    const coerced = rows.map((r) => {
-      const v = r[name];
-      if (kind === "continuous") {
-        // Keep blank cells blank. Number("") is 0, which used to turn
-        // missing lab values into fake zeros.
-        if (v === "" || v === null || v === undefined) return "";
-        const n = Number(v);
-        return Number.isNaN(n) ? "" : n;
-      }
-      return String(v ?? "");
-    });
-    rows.forEach((r, idx) => {
-      r[name] = coerced[idx] as string | number;
-    });
-    return { name, kind };
-  });
-
-  const id = `upload-${Date.now()}`;
-  return {
-    id,
-    name: fileName.replace(/\.csv$/i, ""),
-    fileName,
-    dictionaryFileName: "",
-    dictionary: [],
-    rows,
-    columns,
-    mountedAt: new Date().toISOString(),
-  };
-}
+export { parseCsvText, parseCsvTextAsync } from "./csvFast";
 
 export function filterRowsBySearch(
   rows: DatasetRecord[],

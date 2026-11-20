@@ -4,6 +4,7 @@ import {
   BarChart3,
   Database,
   BookOpen,
+  HelpCircle,
   LayoutGrid,
   SquareTerminal,
   UserSearch,
@@ -19,6 +20,7 @@ const NAV: { id: NavView; label: string; icon: typeof LayoutGrid }[] = [
   { id: "dictionary", label: "Variable Dictionary", icon: BookOpen },
   { id: "patient", label: "Patient Lookup", icon: UserSearch },
   { id: "sandbox", label: "SQL Sandbox", icon: SquareTerminal },
+  { id: "faq", label: "FAQ", icon: HelpCircle },
 ];
 
 export function Sidebar() {

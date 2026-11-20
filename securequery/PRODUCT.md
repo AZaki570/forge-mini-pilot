@@ -20,6 +20,7 @@ Used at a desk in a research or hospital setting. Datasets are imported per brow
 
 ## Capabilities and Constraints
 - Agent SQL is validated and read-only; the sandbox is SELECT-only (UNION/CTE allowed there).
+- Python mode in the SQL Sandbox runs user-written code (allow-listed modules, restricted child process, `SECUREQUERY_PYTHON_SANDBOX` flag; the model is never involved). It is not an OS-level sandbox: use it with synthetic data only until a container or similar jail is added.
 - Patient rows never reach the model; it receives the question and schema only.
 - Synthetic data for local development and the local Gemma model; real patient data uses the approved Azure configuration only.
 - Charts: bar, line, pie, scatter, area, stacked bar, horizontal bar, heatmap, Kaplan–Meier, forest, rendered with ECharts or Plotly; Python (Plotly/Seaborn) scripts are deterministic templates, not model-written.
