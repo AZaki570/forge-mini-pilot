@@ -156,6 +156,10 @@ def build_success_final_result(
             tables_used=tables_used,
             assumptions=_assumptions_from_generation(generation),
             verified=True,
+            counted_by=generation.get("counted_by"),
+            denominator=generation.get("denominator"),
+            key_columns=list(generation.get("key_columns") or []),
+            n_column=generation.get("n_column"),
         ),
     )
 

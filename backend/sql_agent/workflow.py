@@ -44,6 +44,8 @@ def _build_regeneration_message(state: SQLAgentState) -> str:
     validation = state.get("validation")
     execution = state.get("execution")
     previous_sql = state.get("sql")
+    if state.get("cross_check_feedback"):
+        parts.append(f"An independent check rejected your previous answer: {state['cross_check_feedback']}")
 
     if validation and not validation.get("valid"):
         parts.append(
@@ -84,7 +86,19 @@ def make_generate_node(generator_agent):
 
         with _dataset_context(state):
             history = state.get("conversation_history") or []
-            if attempts == 1:
+            feedback = state.get("cross_check_feedback")
+            if attempts == 1 and feedback:
+                user_content = build_generator_user_message(
+                    question=state["question"],
+                    task_type=state.get("task_type", "both"),
+                    conversation_history=history,
+                    scope_note=state.get("scope_note"),
+                    retry_body=(
+                        f"User question:\n{state['question']}\n\n"
+                        f"An independent check rejected your previous answer: {feedback}"
+                    ),
+                )
+            elif attempts == 1:
                 user_content = build_generator_user_message(
                     question=state["question"],
                     task_type=state.get("task_type", "both"),

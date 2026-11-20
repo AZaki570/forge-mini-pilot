@@ -9,7 +9,7 @@ from api.main import (
     dataset_schema,
     sandbox_run,
 )
-from api.prep import ColumnInfo
+from forge.prep import ColumnInfo
 
 
 @pytest.fixture(autouse=True)
@@ -258,6 +258,14 @@ def _cohort(monkeypatch):
 
     monkeypatch.setattr(main, "ask_agent", fake_ask)
     monkeypatch.setattr(main, "create_sql_workflow", lambda **_: object())
+    # The cross-check has its own tests; here the SQL agent's result passes straight through.
+    monkeypatch.setattr(main, "get_active_model_provider", lambda: "azure")
+    monkeypatch.setattr(main, "get_model_selection_status", lambda provider=None: {"configured": True, "missing": []})
+    monkeypatch.setattr(main, "checker_llm", lambda provider: None)
+    monkeypatch.setattr(main, "make_checker", lambda llm: None)
+    monkeypatch.setattr(
+        main, "cross_check", lambda question, *, frame, dictionary, run_sql_agent, checker, **_: run_sql_agent(None)
+    )
     return seen
 
 

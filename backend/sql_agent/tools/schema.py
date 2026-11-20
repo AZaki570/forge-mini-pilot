@@ -1,3 +1,4 @@
+import re
 import duckdb
 import pandas as pd
 from langchain_core.tools import tool
@@ -113,6 +114,15 @@ def get_data_dictionary(column_names: str | None = None) -> dict:
     return result
 
 
+_ID_WORDS = {"id", "ids", "mrn", "uid", "usubjid", "subjid", "pid", "ssn", "nhs"}
+
+
+def _looks_like_identifier(name: str) -> bool:
+    """Other datasets name their identifiers differently (subject_id, MRN, ...). Their values are never profiled."""
+    words = re.split(r"[^a-z0-9]+", re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", name).lower())
+    return bool(set(words) & _ID_WORDS)
+
+
 def _profile_column(column_name: str) -> dict:
     """Calculate a bounded statistical summary without returning raw rows."""
     data = read_data()
@@ -146,7 +156,7 @@ def _profile_column(column_name: str) -> dict:
         "icu_visit_id",
     }
 
-    if column_name in identifier_columns:
+    if column_name in identifier_columns or _looks_like_identifier(column_name):
         result["profile_type"] = "identifier"
         return result
 

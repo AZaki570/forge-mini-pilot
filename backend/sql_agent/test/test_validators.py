@@ -42,6 +42,39 @@ def test_validate_sql_rejects_read_csv_function():
     assert "READ_CSV" in err or "table function" in err.lower()
 
 
+def test_validate_sql_accepts_single_branch_case():
+    result = validate_sql(
+        "SELECT COUNT(DISTINCT CASE WHEN mechanical_ventilation = 1 "
+        "THEN patient_id END) AS n FROM patients"
+    )
+    assert result["valid"] is True
+
+
+def test_validate_sql_still_rejects_unlisted_function_inside_case():
+    result = validate_sql(
+        "SELECT CASE WHEN age_years < 30 THEN read_csv('x') ELSE 'b' END FROM patients"
+    )
+    assert result["valid"] is False
+
+
+def test_validate_sql_accepts_and_or_conditions():
+    for sql in [
+        "SELECT COUNT(*) FROM patients WHERE age_years > 50 AND sex = 'Male'",
+        "SELECT COUNT(*) FROM patients WHERE age_years > 50 OR sex = 'Male'",
+    ]:
+        assert validate_sql(sql)["valid"] is True, sql
+
+
+def test_validate_sql_accepts_cast():
+    result = validate_sql("SELECT CAST(SUM(vasopressor_use) AS INTEGER) AS n FROM patients")
+    assert result["valid"] is True
+
+
+def test_validate_sql_still_rejects_unlisted_function_inside_and():
+    result = validate_sql("SELECT COUNT(*) FROM patients WHERE age_years > 50 AND read_csv('x') IS NULL")
+    assert result["valid"] is False
+
+
 def test_validate_sql_rejects_unsafe_query():
     result = validate_sql("DROP TABLE patients")
     assert result["valid"] is False
@@ -87,3 +120,13 @@ def test_build_success_final_result_metric_shape():
     assert final.metadata.verified is True
     assert final.data is not None
     assert final.data.row_count == 1
+
+
+def test_azure_endpoint_keeps_only_scheme_and_host():
+    from sql_agent.agent import _azure_base_endpoint
+
+    assert _azure_base_endpoint("https://r.openai.azure.com/") == "https://r.openai.azure.com/"
+    assert _azure_base_endpoint("https://r.services.ai.azure.com/openai/v1") == "https://r.services.ai.azure.com/"
+    assert _azure_base_endpoint("https://r.openai.azure.com/openai/v1/responses") == "https://r.openai.azure.com/"
+    assert _azure_base_endpoint("https://r.services.ai.azure.com/api/projects/p") == "https://r.services.ai.azure.com/"
+    assert _azure_base_endpoint(None) is None

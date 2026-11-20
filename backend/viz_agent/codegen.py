@@ -21,7 +21,7 @@ from typing import Any
 
 from sql_agent.state import Presentation, QueryData
 
-SENTINELS = (999, -999, 9999, -9999, 99999)  # keep in step with api.prep.SENTINELS
+SENTINELS = (999, -999, 9999, -9999, 99999)  # keep in step with forge.prep.SENTINELS
 
 COLORS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#6250d6", "#9b9a94", "#4e2a84"]
 INK, MUTED, GRID = "#1c1a22", "#6b6875", "#eeebf3"
@@ -173,7 +173,7 @@ def _safe_file_name(name: str) -> str:
 
 
 def _fix_lines(steps: list[dict]) -> list[str]:
-    """pandas code repeating the data fixes the user approved on import (mirrors api.prep.apply_fixes)."""
+    """pandas code repeating the data fixes the user approved on import (mirrors forge.prep.apply_fixes)."""
     if not steps:
         return []
     out = [f"# {len(steps)} data fix(es) you approved on import, applied in the same way:"]

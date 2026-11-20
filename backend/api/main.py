@@ -4,18 +4,22 @@ from __future__ import annotations
 import base64
 import csv
 import json
+import os
 import re
 import threading
+import uuid
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from io import StringIO
+from pathlib import Path
 from typing import Any, Literal
 
 import duckdb
 import pandas as pd
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from sql_agent.agent import (
     ask_agent,
@@ -25,15 +29,26 @@ from sql_agent.agent import (
     probe_structured_model,
     set_active_model_provider,
 )
+from sql_agent import examples
 from sql_agent.config import logger
 from sql_agent.result_builder import build_error_final_result
-from sql_agent.state import FinalResult
+from sql_agent.state import CrossCheck, FinalResult, QueryMetadata
 from sql_agent.tools.database import TABLE_NAME
 from sql_agent.tools.execution import MAX_RESULT_ROWS, run_sandbox_sql
+from py_sandbox.runner import PythonBusy, python_sandbox_enabled, run_python, sandbox_info
 from viz_agent import create_visualization_agent, visualize_result
 from viz_agent.runner import RenderError, chart_scripts, render_chart_png, warm_up
+from forge.agents import make_checker
+from verification.checker_llm import checker_llm
+from verification import demo
+from verification.cross_check import cross_check
+from verification.forge_engine import forge_enabled, run_forge_pipeline
+from verification.llm_checker_side import make_llm_sql_checker
+from verification.settings import checker_kind, cross_check_enabled, cross_check_rounds
+from verification.question_log import log_question
+from verification.weekly_summary import QUESTION_LOG
 
-from .prep import (
+from forge.prep import (
     SENTINELS,
     ColumnInfo,
     NUMERIC_TYPES,
@@ -42,7 +57,16 @@ from .prep import (
     parse_dictionary,
 )
 
-MAX_CSV_LENGTH = 20_000_000
+def _max_csv_length() -> int:
+    """Largest cohort/dictionary upload in characters. SECUREQUERY_MAX_CSV_MB overrides the default."""
+    try:
+        mb = float(os.environ.get("SECUREQUERY_MAX_CSV_MB", "300"))
+    except ValueError:
+        mb = 300.0
+    return int(max(mb, 1) * 1_000_000)
+
+
+MAX_CSV_LENGTH = _max_csv_length()
 DATASET_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
 
@@ -122,6 +146,47 @@ class SandboxRunResponse(BaseModel):
     elapsed_ms: int = 0
     stage: str | None = None
     error: str | None = None
+
+
+class PythonRunRequest(BaseModel):
+    dataset_id: str = Field(min_length=1, max_length=128)
+    # The real size limit is enforced by the validator (20 KB); this only bounds what is parsed.
+    code: str = Field(min_length=1, max_length=40_000)
+
+
+class PythonRunResponse(BaseModel):
+    status: Literal["success", "error"]
+    stage: str | None = None
+    error: str | None = None
+    line: int | None = None
+    stdout: str = ""
+    stdout_truncated: bool = False
+    columns: list[str] = Field(default_factory=list)
+    rows: list[dict[str, Any]] = Field(default_factory=list)
+    row_count: int = 0
+    total_rows: int = 0
+    truncated: bool = False
+    columns_truncated: bool = False
+    image: str | None = None
+    image_error: str | None = None
+    elapsed_ms: int = 0
+
+
+class PythonInfoLimits(BaseModel):
+    timeout_seconds: float
+    max_source_bytes: int
+    max_rows: int
+    max_columns: int
+    stdout_bytes: int
+    max_image_bytes: int
+    max_sql_calls: int
+
+
+class PythonInfoResponse(BaseModel):
+    enabled: bool
+    allowed_modules: list[str]
+    provided_names: list[str]
+    limits: PythonInfoLimits
 
 
 class VizRunRequest(BaseModel):
@@ -216,8 +281,6 @@ def _read_cohort(text: str) -> pd.DataFrame:
     frame.columns = names
     if frame.empty:
         raise ValueError("Cohort CSV must include at least one data row")
-    if "patient_id" not in frame.columns:
-        raise ValueError('Cohort CSV must include the "patient_id" column expected by this agent')
     return frame
 
 
@@ -314,7 +377,7 @@ def _parse_dataset(request: MountRequest) -> MountedDataset:
     )
 
 
-def _find_dataset(request: QueryRequest | SandboxRunRequest | VizRunRequest | VizCodeRequest | str) -> MountedDataset:
+def _find_dataset(request: QueryRequest | SandboxRunRequest | PythonRunRequest | VizRunRequest | VizCodeRequest | str) -> MountedDataset:
     dataset_id = request if isinstance(request, str) else request.dataset_id
     if not DATASET_ID.fullmatch(dataset_id):
         raise HTTPException(status_code=422, detail="dataset_id contains unsupported characters")
@@ -360,20 +423,115 @@ def _scoped(mounted: MountedDataset, scope: QueryScope | None) -> MountedDataset
     )
 
 
-def _run_sql_agent(request: QueryRequest, mounted: MountedDataset) -> FinalResult:
-    """Stage 1: write, verify and execute the SQL. Produces the answer and data, no charts."""
+def _checked_result(request: QueryRequest, mounted: MountedDataset, run_sql_agent, checker, *,
+                    demo_mode: bool = False, conversation_history: list[dict[str, str]] | None = None,
+                    scope_note: str | None = None) -> FinalResult:
+    """Runs the independent cross-check, then records the outcome. Shared by real and demo mode."""
     task_type = "both"
     try:
-        output = ask_agent(
-            create_sql_workflow(model_provider=get_active_model_provider()),
+        # Every answer is checked by an independent second method before it is shown.
+        result = cross_check(
             request.question,
-            task_type=task_type,
-            dataset=mounted.frame,
-            data_dictionary=mounted.dictionary,
-            conversation_history=[t.model_dump() for t in request.conversation_history],
-            scope_note=SCOPE_NOTE if request.scope else None,
+            frame=mounted.frame,
+            dictionary=mounted.dictionary,
+            run_sql_agent=run_sql_agent,
+            checker=checker,
+            conversation_history=conversation_history,
+            scope_note=scope_note,
+            max_rounds=cross_check_rounds(),
         )
-        return output.result
+    except Exception as exc:
+        return build_error_final_result(
+            question=request.question,
+            error=f"The request could not be completed ({type(exc).__name__}).",
+            task_type=task_type,
+        )
+    if demo_mode and result.metadata:
+        result.metadata.assumptions = [*result.metadata.assumptions, demo.DEMO_NOTE]
+    cross = result.metadata.cross_check if result.metadata else None
+    if cross and cross.status == "agreed" and result.metadata.sql:
+        result.metadata.answer_id = _remember_checked_answer(
+            request.question, result.metadata.sql, mounted.frame.columns
+        )
+    try:
+        log_question(QUESTION_LOG, dataset_id=request.dataset_id, question=request.question, result=result)
+    except Exception:  # the history is useful, but never worth losing an answer over
+        logger.warning("QUESTION LOG FAILED")
+    return result
+
+
+def _unchecked_result(request: QueryRequest, run_sql_agent) -> FinalResult:
+    """Cross-check switched off (SECUREQUERY_CROSS_CHECK=off): the SQL agent's answer, labelled as not cross-checked."""
+    task_type = "both"
+    try:
+        result = run_sql_agent(None)
+    except Exception as exc:
+        return build_error_final_result(
+            question=request.question,
+            error=f"The request could not be completed ({type(exc).__name__}).",
+            task_type=task_type,
+        )
+    if result.metadata is None:
+        result.metadata = QueryMetadata()
+    result.metadata.cross_check = CrossCheck(
+        status="not_checked",
+        category="switched_off",
+        reason="Cross-checking is switched off on this server, so this answer was not checked by a second method.",
+    )
+    try:
+        log_question(QUESTION_LOG, dataset_id=request.dataset_id, question=request.question, result=result)
+    except Exception:
+        logger.warning("QUESTION LOG FAILED")
+    return result
+
+
+def _run_sql_agent(request: QueryRequest, mounted: MountedDataset) -> FinalResult:
+    """Stage 1: write, verify and independently cross-check the SQL. Produces the answer and data, no charts."""
+    task_type = "both"
+    if demo.is_demo():
+        # Scripted answers through the real checks; no AI service is called.
+        agents = demo.demo_agents(request.question, mounted.frame, mounted.dictionary)
+        if agents is None:
+            return build_error_final_result(question=request.question, error=demo.DEMO_DECLINE)
+        return _checked_result(request, mounted, *agents, demo_mode=True)
+
+    model_provider = get_active_model_provider()
+    configuration = get_model_selection_status(model_provider)
+    if not configuration["configured"]:
+        # Names of the missing settings only, never their values.
+        missing = ", ".join(configuration["missing"])
+        return build_error_final_result(
+            question=request.question,
+            error=f"The AI model isn't set up yet. Missing settings: {missing}.",
+            task_type=task_type,
+        )
+    if forge_enabled():
+        # Experimental: the forge pipeline (pandas writer + pandas checker) instead of the LangGraph SQL agent.
+        return run_forge_pipeline(request.question, mounted.frame, mounted.dictionary, model_provider)
+    try:
+        workflow = create_sql_workflow(model_provider=model_provider)
+        history = [t.model_dump() for t in request.conversation_history]
+
+        def run_sql_agent(feedback: str | None) -> FinalResult:
+            return ask_agent(
+                workflow,
+                request.question,
+                task_type=task_type,
+                dataset=mounted.frame,
+                data_dictionary=mounted.dictionary,
+                conversation_history=history,
+                scope_note=SCOPE_NOTE if request.scope else None,
+                feedback=feedback,
+            ).result
+
+        if not cross_check_enabled():
+            return _unchecked_result(request, run_sql_agent)
+        # The second method: a pandas checker (default) or the separate SQL checker (SECUREQUERY_CHECKER=llm).
+        checker = make_llm_sql_checker(model_provider) if checker_kind() == "llm" else make_checker(checker_llm(model_provider))
+        return _checked_result(
+            request, mounted, run_sql_agent, checker,
+            conversation_history=history, scope_note=SCOPE_NOTE if request.scope else None,
+        )
     except Exception as exc:
         return build_error_final_result(
             question=request.question,
@@ -419,6 +577,66 @@ def _query(request: QueryRequest) -> QueryResponse:
 
 def _event(event_type: str, **payload: Any) -> str:
     return f"data: {json.dumps({'type': event_type, **payload}, ensure_ascii=False)}\n\n"
+
+
+# Reports stay on the backend's own disk (inside Azure for real data). No result rows are stored.
+DATA_TEAM_REPORTS = Path(__file__).resolve().parents[1] / "data_team_reports.jsonl"
+_reports_lock = threading.Lock()
+
+
+class DataTeamReport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question: str = Field(min_length=1, max_length=4_000)
+    reason: str | None = Field(default=None, max_length=500)
+    sql: str | None = Field(default=None, max_length=20_000)
+
+
+@app.post("/v1/data-team-report")
+def data_team_report(report: DataTeamReport) -> dict[str, bool]:
+    line = {"time": datetime.now(timezone.utc).isoformat(), **report.model_dump()}
+    with _reports_lock, DATA_TEAM_REPORTS.open("a") as file:
+        file.write(json.dumps(line) + "\n")
+    return {"saved": True}
+
+
+# Answers both checks agreed on, kept on the server so a thumbs-up can't save anything else.
+MAX_CHECKED_ANSWERS = 1_000
+_checked_answers: dict[str, dict[str, str]] = {}
+_checked_lock = threading.Lock()
+
+
+def _remember_checked_answer(question: str, sql: str, columns) -> str:
+    answer_id = uuid.uuid4().hex
+    with _checked_lock:
+        _checked_answers[answer_id] = {"question": question, "sql": sql, "schema": examples.schema_key(columns)}
+        while len(_checked_answers) > MAX_CHECKED_ANSWERS:
+            _checked_answers.pop(next(iter(_checked_answers)))
+    return answer_id
+
+
+class Feedback(BaseModel):
+    """A clinician's thumbs up or down on one checked answer, named by its server-side id."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    answer_id: str = Field(min_length=1, max_length=64)
+    rating: Literal["up", "down"]
+    note: str | None = Field(default=None, max_length=500)
+
+
+@app.post("/v1/feedback")
+def feedback(item: Feedback) -> dict[str, bool]:
+    with _checked_lock:
+        answer = _checked_answers.get(item.answer_id)
+    if answer is None:
+        raise HTTPException(status_code=422, detail="Only answers both checks agreed on can be rated")
+    if item.rating == "up":
+        if not examples.save(examples.EXAMPLES_PATH, answer["question"], answer["sql"], answer["schema"]):
+            raise HTTPException(status_code=422, detail="This answer can't be saved as an example")
+        return {"saved": True}
+    reason = "Clinician marked this answer as not right" + (f": {item.note}" if item.note else ".")
+    return data_team_report(DataTeamReport(question=answer["question"], reason=reason[:500], sql=answer["sql"]))
 
 
 @app.get("/health")
@@ -601,6 +819,25 @@ def sandbox_run(request: SandboxRunRequest) -> SandboxRunResponse:
         stage=result.get("stage"),
         error=result.get("error"),
     )
+
+
+@app.get("/v1/python/info", response_model=PythonInfoResponse)
+def python_info() -> PythonInfoResponse:
+    """Whether Python mode is on, and the module allow-list the UI should show (single source: py_sandbox.policy)."""
+    return PythonInfoResponse(**sandbox_info())
+
+
+@app.post("/v1/python/run", response_model=PythonRunResponse)
+def python_run(request: PythonRunRequest) -> PythonRunResponse:
+    """Run user-written Python in a restricted child process. No model is involved."""
+    if not python_sandbox_enabled():
+        raise HTTPException(status_code=404, detail="Python mode is disabled on this server")
+    mounted = _find_dataset(request)
+    try:
+        result = run_python(mounted.frame, mounted.dictionary, request.code)
+    except PythonBusy as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from None
+    return PythonRunResponse(**result)
 
 
 @app.post("/v1/query", response_model=QueryResponse)

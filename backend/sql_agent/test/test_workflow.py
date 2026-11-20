@@ -236,8 +236,11 @@ def test_generator_exception_returns_error():
     workflow = build_sql_workflow(agent)
     state = workflow.invoke({"question": "q", "attempts": 0})
 
+    error = state["final_response"].error or ""
     assert state["final_response"].status == "error"
-    assert "model unavailable" in (state["final_response"].error or "")
+    # Only the exception type is shown; its message may quote data.
+    assert "RuntimeError" in error
+    assert "model unavailable" not in error
 
 
 def test_routing_helpers():

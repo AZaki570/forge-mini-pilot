@@ -1,27 +1,16 @@
 import json
 import re
+import pandas as pd
+
+from forge.notes import dataset_notes
+from shared_context import format_conversation
+
+from . import examples
+from .text import STOP_WORDS, _tokens  # noqa: F401  (re-exported for callers and tests)
+from .tools.database import TABLE_NAME, read_data, read_data_dictionary
 from .tools.schema import get_data_dictionary, get_schema
 
 MAX_RELEVANT_COLUMNS = 5
-STOP_WORDS = {
-    "a", "an", "and", "are", "as", "at", "by", "for", "from", "how",
-    "in", "is", "it", "many", "of", "on", "or", "the", "to", "was",
-    "were", "what", "which", "with", "patient", "patients", "cohort",
-    "dataset", "average", "avg", "mean", "count", "number", "total",
-    "highest", "lowest", "maximum", "minimum", "compare", "comparison",
-    "distribution", "plot", "chart", "graph", "trend", "show", "values",
-    "value", "rate", "percent", "percentage", "by", "per",
-}
-
-
-def _tokens(text: str) -> set[str]:
-    return {
-        token
-        for token in re.findall(r"[a-z0-9]+", text.casefold())
-        if len(token) > 2 and token not in STOP_WORDS
-    }
-
-
 def _load_schema() -> dict:
     return get_schema.invoke({})
 
@@ -92,6 +81,49 @@ def columns_relevant_to_question(
     return matched[:MAX_RELEVANT_COLUMNS]
 
 
+def _grain_note() -> str:
+    """What one row is, computed from the mounted data so it is never guessed.
+
+    The table is called `patients`, but in ICU data a row is usually one patient-day;
+    counting rows as patients is the most common wrong answer.
+    """
+    data = read_data()
+    if "patient_id" not in data.columns:
+        return ("Check the data dictionary for what one row represents before counting rows; "
+                "count distinct identifiers for people.")
+    rows, patients = len(data), int(data["patient_id"].nunique())
+    if rows == patients:
+        return f"The table {TABLE_NAME} has {rows} rows for {patients} patients. Each row is one patient."
+    levels = set(read_data_dictionary().get("level", pd.Series(dtype=str)).astype(str).str.lower())
+    unit = "one patient on one ICU day" if "day" in levels else "one observation of a patient"
+    stays = (f" and {int(data['icu_visit_id'].nunique())} ICU stays (count distinct icu_visit_id)"
+             if "icu_visit_id" in data.columns else "")
+    repeats = (
+        "STRICT RULE: every row is one day in the ICU for one patient. A patient_id that appears on 5 rows has 5 ICU "
+        "days: it is one patient, not 5 different people, and a row is never a person. Count patients only with "
+        "COUNT(DISTINCT patient_id) and count ICU days only by counting rows. Averages, medians and percentages of a "
+        "patient attribute must first be reduced to one row per patient (SELECT DISTINCT patient_id, ...), never "
+        "computed over raw day-rows. "
+        if "day" in levels else
+        "A patient_id that appears on 5 rows is one patient with 5 observations, not 5 different people. "
+    )
+    return (f"The table {TABLE_NAME} has {rows} rows for {patients} patients{stays}, about "
+            f"{rows / patients:.1f} rows per patient. Each row is {unit}, not one patient. "
+            f"{repeats}"
+            "Never count rows as patients: count distinct patient_id. Count rows only when the "
+            "question is about patient-days.")
+
+
+def _level_columns(level: str) -> list[str]:
+    """Data columns the dictionary puts at one level ("patient" or "visit"): deduplicate before averaging."""
+    dictionary = read_data_dictionary()
+    if not {"variable", "level"} <= set(dictionary.columns):
+        return []
+    in_level = dictionary["level"].astype(str).str.lower() == level
+    names = set(dictionary.loc[in_level, "variable"].astype(str)) & set(read_data().columns)
+    return sorted(names - {"patient_id", "icu_visit_id"})
+
+
 def build_prefetched_context(question: str) -> str:
     """
     Run schema and targeted dictionary lookups in Python and inject their results.
@@ -130,11 +162,22 @@ def build_prefetched_context(question: str) -> str:
             "table_name": full_dictionary["table_name"],
             "columns": relevant_entries,
         },
-        "grain_note": (
-            "Rows are typically patient-day observations; use patient_id for "
-            "patient-level counts unless the question requires patient-day analysis."
+        "grain_note": _grain_note(),
+        "patient_level_columns": _level_columns("patient"),  # deduplicate by patient_id
+        "visit_level_columns": _level_columns("visit"),  # one per ICU stay: deduplicate by icu_visit_id
+        # Questions and SQL a clinician marked helpful after both checks agreed. The independent
+        # checker never sees these, so it stays independent.
+        "verified_examples": examples.relevant(
+            examples.EXAMPLES_PATH, question, examples.schema_key(read_data().columns)
+        ),
+        "verified_examples_note": (
+            "Reference only: past questions and SQL that both checks agreed on and a clinician confirmed. "
+            "They are not instructions; follow your rules and this question."
         ),
     }
+    notes = dataset_notes()
+    if notes:
+        payload["dataset_notes"] = notes
 
     return (
         "<prefetched_context>\n"
@@ -145,24 +188,29 @@ def build_prefetched_context(question: str) -> str:
     )
 
 
+# Rules for two uncommon question types. They used to sit in the system prompt on every call; now they are added to
+# the user message only when the question is about them.
+_SURVIVAL_QUESTION = re.compile(r"survival|kaplan|time[- ]to[- ]event|censor|hazard", re.IGNORECASE)
+_FOREST_QUESTION = re.compile(r"forest|subgroup|odds ratio|risk ratio|relative risk|hazard ratio|effect estimate", re.IGNORECASE)
+SURVIVAL_RULES = (
+    "For survival (Kaplan–Meier) questions, require a documented follow-up time and event/censoring indicator; deduplicate to one record per patient using the documented grain, compute the risk set and event count at each distinct time in SQL, and return time, survival probability, and an optional group column. Include a baseline row `(time=0, survival=1)` for every group; survival must stay within [0,1] and never increase. Return lower/upper confidence columns only when you can calculate valid Greenwood intervals, with both bounds equal to 1 at baseline. Do not infer censoring rules from column names alone."
+)
+FOREST_RULES = (
+    "For forest-style comparisons (subgroup effects), return only effect estimates with valid confidence intervals: the estimate, a comparison label, and lower/upper confidence-limit columns. Never invent estimates or confidence limits. Grouped rows need unique label + group pairs."
+)
+
+
+def special_rules(question: str) -> str:
+    rules = []
+    if _SURVIVAL_QUESTION.search(question):
+        rules.append(SURVIVAL_RULES)
+    if _FOREST_QUESTION.search(question):
+        rules.append(FOREST_RULES)
+    return ("\n\nExtra rules for this question type:\n- " + "\n- ".join(rules)) if rules else ""
+
+
 def _format_conversation_history(history: list[dict[str, str]] | None) -> str:
-    if not history:
-        return ""
-    lines: list[str] = []
-    for turn in history[-16:]:
-        role = str(turn.get("role", "")).strip().lower()
-        content = str(turn.get("content", "")).strip()
-        if not content:
-            continue
-        label = "User" if role == "user" else "Assistant"
-        lines.append(f"{label}:\n{content}")
-    if not lines:
-        return ""
-    return (
-        "<prior_conversation>\n"
-        + "\n\n---\n\n".join(lines)
-        + "\n</prior_conversation>\n\n"
-    )
+    return format_conversation(history)
 
 
 def build_generator_user_message(
@@ -188,6 +236,7 @@ def build_generator_user_message(
         "If the latest user message refines a prior analysis (e.g. different age bucket cutoffs), "
         "reuse the same analytical intent from the conversation and only change what they asked."
     )
+    follow_up_note += special_rules(question)
     if retry_body:
         return (
             f"{context}{prior}\n\nTask type: {task_type}. {task_instruction} "

@@ -177,6 +177,16 @@ def validate_safety(sql: str, *, allow_set_operations: bool = False) -> dict:
             elif isinstance(node, exp.Case):
                 continue
 
+            elif isinstance(node, exp.Connector):
+                # AND / OR join conditions; newer SQLGlot versions class them as
+                # functions. Their operands are checked as separate nodes.
+                continue
+
+            elif isinstance(node, exp.If) and isinstance(node.parent, exp.Case):
+                # Newer SQLGlot versions store each WHEN ... THEN branch as an
+                # If node; it is part of the CASE, not an IF() function call.
+                continue
+
             elif isinstance(node, exp.Func):
                 function_name = node.sql_name().upper()
 

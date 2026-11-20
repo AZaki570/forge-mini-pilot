@@ -6,6 +6,11 @@ from pydantic import BaseModel, Field
 
 # --- API / final user-facing result ---
 
+# What one answer counts. Patients, ICU stays and patient-days differ once a
+# patient has several stays or several days, so every answer must say which.
+CountedBy = Literal["patients", "icu_stays", "patient_days", "percent", "value", "text"]
+Denominator = Literal["patients", "icu_stays", "patient_days"]
+
 
 class ColumnDefinition(BaseModel):
     key: str
@@ -78,11 +83,57 @@ class Presentation(BaseModel):
     python_code_seaborn: SkipJsonSchema[str | None] = None
 
 
+class MethodReport(BaseModel):
+    """What one of the two methods did on the last round. Names and counts only, never patient values."""
+
+    name: str
+    kind: Literal["sql_agent", "pandas_check", "pandas_writer", "sql_check"]
+    outcome: Literal["answered", "failed"]
+    detail: str | None = None
+    unit: str | None = None
+    shape: Literal["single value", "table"] | None = None
+    rows: int | None = None
+    columns_used: list[str] = Field(default_factory=list)
+    assumptions: list[str] = Field(default_factory=list)
+    # The code that ran (SQL or pandas), so a reviewer can read what each method did.
+    code: str | None = None
+
+
+class RoundReport(BaseModel):
+    round: int
+    category: str
+    summary: str
+
+
+class CrossCheck(BaseModel):
+    """Result of the independent second check. Separate from `verified`,
+    which only means the SQL passed the safety check and ran."""
+
+    status: Literal["agreed", "disagreed", "not_checked"]
+    reason: str | None = None
+    rounds: int = 0
+    interpretations: list[str] = Field(default_factory=list)
+    # Filled when the answer could not be verified, so the clinician can see what happened.
+    category: str | None = None
+    explanation: str | None = None
+    methods: list[MethodReport] = Field(default_factory=list)
+    attempts: list[RoundReport] = Field(default_factory=list)
+    suggestions: list[str] = Field(default_factory=list)
+    note: str | None = None
+
+
 class QueryMetadata(BaseModel):
     sql: str | None = None
     tables_used: list[str] = Field(default_factory=list)
     assumptions: list[str] = Field(default_factory=list)
     verified: bool = False
+    counted_by: CountedBy | None = None
+    denominator: Denominator | None = None
+    key_columns: list[str] = Field(default_factory=list)
+    n_column: str | None = None
+    cross_check: CrossCheck | None = None
+    # Server-side id of an answer both checks agreed on; the only way to save it as an example.
+    answer_id: str | None = None
 
 
 class FinalResult(BaseModel):
@@ -120,6 +171,22 @@ class SQLResponse(BaseModel):
         default_factory=list,
         description="Explicit analytical assumptions (definitions, grain, filters).",
     )
+    counted_by: CountedBy | None = Field(
+        default=None,
+        description="What the answer counts: patients, icu_stays, patient_days, percent, value or text.",
+    )
+    denominator: Denominator | None = Field(
+        default=None,
+        description="For a percent: what it is a percent of.",
+    )
+    key_columns: list[str] = Field(
+        default_factory=list,
+        description="Output names of the grouping columns, in order.",
+    )
+    n_column: str | None = Field(
+        default=None,
+        description="Output name of the per-group count column for grouped means, medians or percents.",
+    )
 
 
 class TaskClassification(BaseModel):
@@ -147,4 +214,6 @@ class SQLAgentState(TypedDict, total=False):
     error: str | None
     status: Literal["running", "success", "error", "clarification_required"]
     final_response: FinalResult | None
+    # Value-free note from the independent cross-check when a previous round disagreed.
+    cross_check_feedback: str | None
     execution_results: dict[str, Any] | None

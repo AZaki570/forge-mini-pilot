@@ -1,13 +1,24 @@
-"""Dictionary-driven data checks that only apply fixes after user confirmation."""
+"""Data prep: read the data dictionary, flag odd values in the data, apply only the fixes a clinician confirms.
+
+Everything here is plain code. No LLM reads or changes patient data. Shared by the forge pipeline and the
+backend API (one copy, so both apply the same checks).
+"""
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
 
+import numpy as np
 import pandas as pd
 
 SENTINELS = (999, -999, 9999, -9999, 99999)
 NUMERIC_TYPES = {"integer", "numeric"}
+ID_COLUMNS = {"patient_id", "icu_visit_id"}
+# Outliers: only for numeric columns with no dictionary range, enough values, and no negatives. Lab and output
+# values are skewed, so the fence is on a log scale and only on the high side: entry errors (an extra zero,
+# wrong units) are too high, while very low values are often real in ICU patients.
+OUTLIER_IQR_MULTIPLIER = 3
+OUTLIER_MIN_VALUES = 20
 RANGE_PATTERN = re.compile(r"(-?\d+(?:\.\d+)?)\s*-\s*(-?\d+(?:\.\d+)?)")
 
 
@@ -55,6 +66,29 @@ def parse_dictionary(dictionary: pd.DataFrame) -> dict[str, ColumnInfo]:
     return columns
 
 
+def _outlier_issue(name: str, numeric: pd.Series) -> Issue | None:
+    values = numeric.dropna()
+    if len(values) < OUTLIER_MIN_VALUES or values.nunique() < 5 or (values < 0).any():
+        return None
+    logged = np.log1p(values)
+    q1, q3 = logged.quantile(0.25), logged.quantile(0.75)
+    if q3 == q1:
+        return None
+    far = values[logged > q3 + OUTLIER_IQR_MULTIPLIER * (q3 - q1)]
+    if far.empty:
+        return None
+    return Issue(
+        id=f"{name}:outlier",
+        column=name,
+        question=(
+            f'We found {len(far)} values in "{name}" far from the rest (for example {far.max():g}). '
+            "Please check them. Treat them as missing?"
+        ),
+        action="set_missing",
+        detail={"values": sorted(set(far.tolist()))},
+    )
+
+
 def find_issues(df: pd.DataFrame, columns: dict[str, ColumnInfo]) -> list[Issue]:
     issues: list[Issue] = []
     for name, info in columns.items():
@@ -91,6 +125,10 @@ def find_issues(df: pd.DataFrame, columns: dict[str, ColumnInfo]) -> list[Issue]
                         action="set_missing",
                         detail={"outside": (low, high)},
                     ))
+            else:
+                outlier = _outlier_issue(name, numeric[~numeric.isin(SENTINELS)])
+                if outlier:
+                    issues.append(outlier)
         elif info.allowed_values:
             by_key = {value.casefold(): value for value in info.allowed_values}
             for value in values.dropna().astype(str).unique():

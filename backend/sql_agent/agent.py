@@ -11,6 +11,7 @@ if __package__ in (None, ""):
     __package__ = "sql_agent"
 
 from dotenv import load_dotenv
+from shared_context import COUNTING_RULES
 from langchain.agents import create_agent
 from langchain.agents.middleware import ModelCallLimitMiddleware
 from langchain_core.rate_limiters import InMemoryRateLimiter
@@ -34,9 +35,11 @@ LLAMA_CPP_DEFAULT_MODEL = "ggml-org/gemma-4-E2B-it-GGUF:Q8_0"
 MODEL_PROVIDERS = {"azure", "llama_cpp"}
 _AZURE_PLACEHOLDERS = {"your-key-here", "your-azure-key", "your-deployment-name"}
 
-_configured_provider = os.getenv("PROVIDER", "azure").strip().lower()
-_active_model_provider = (
-    _configured_provider if _configured_provider in MODEL_PROVIDERS else "azure"
+# PROVIDER in .env pins the starting provider. When it is not set, the app starts on Azure if the Azure
+# settings in .env are filled in, and on the local llama.cpp model otherwise.
+_configured_provider = os.getenv("PROVIDER", "").strip().lower()
+_active_model_provider: str | None = (
+    _configured_provider if _configured_provider in MODEL_PROVIDERS else None
 )
 _active_model_provider_lock = threading.RLock()
 
@@ -49,9 +52,20 @@ def _first_env_value(*names: str) -> str | None:
     return None
 
 
+def _azure_base_endpoint(value: str | None) -> str | None:
+    """Keep only scheme and host. The client adds /openai/deployments/<name>/... itself, so an endpoint copied
+    with a path (".../openai/v1", ".../openai/v1/responses", ".../api/projects/<name>") would give 404 errors."""
+    if not value:
+        return value
+    parsed = urlparse(value)
+    if parsed.scheme and parsed.hostname:
+        return f"{parsed.scheme}://{parsed.netloc}/"
+    return value
+
+
 def _azure_model_settings() -> dict[str, str | None]:
     return {
-        "endpoint": _first_env_value("AZURE_OPENAI_ENDPOINT", "AZURE_ENDPOINT"),
+        "endpoint": _azure_base_endpoint(_first_env_value("AZURE_OPENAI_ENDPOINT", "AZURE_ENDPOINT")),
         "api_key": _first_env_value("AZURE_OPENAI_API_KEY", "API_KEY"),
         "deployment": _first_env_value("AZURE_OPENAI_DEPLOYMENT", "MODEL"),
         "api_version": (
@@ -83,6 +97,8 @@ def get_azure_connection_status() -> dict[str, object]:
 
 def get_active_model_provider() -> str:
     with _active_model_provider_lock:
+        if _active_model_provider is None:
+            return "azure" if get_azure_connection_status()["configured"] else "llama_cpp"
         return _active_model_provider
 
 
@@ -143,7 +159,7 @@ def get_model_selection_status(provider: str | None = None) -> dict[str, object]
 
 @lru_cache(maxsize=1)
 def build_system_prompt() -> str:
-    system_prompt = PROMPT_PATH.read_text(encoding="utf-8")
+    system_prompt = PROMPT_PATH.read_text(encoding="utf-8").replace("{{COUNTING_RULES}}", COUNTING_RULES.strip())
     return f"""
 {system_prompt}
 
@@ -175,10 +191,16 @@ def _build_chat_model(provider: str):
     api_key = os.getenv("API_KEY")
     model_name = os.getenv("MODEL")
     def make_rate_limiter():
+        # The old 0.2 requests per second made every model call wait up to five seconds, and the SQL agent and
+        # the checker shared one limiter. Azure deployments allow far more; SECUREQUERY_MODEL_RPS tunes it.
+        try:
+            rps = max(0.2, float(os.getenv("SECUREQUERY_MODEL_RPS", "8")))
+        except ValueError:
+            rps = 8.0
         return InMemoryRateLimiter(
-            requests_per_second=0.2,
-            check_every_n_seconds=0.1,
-            max_bucket_size=1,
+            requests_per_second=rps,
+            check_every_n_seconds=0.05,
+            max_bucket_size=max(2, int(rps)),
         )
 
     if provider == "azure":
@@ -286,6 +308,7 @@ def ask_agent(
     data_dictionary=None,
     conversation_history: list[dict[str, str]] | None = None,
     scope_note: str | None = None,
+    feedback: str | None = None,
 ) -> SQLAgentOutput:
     start = time.perf_counter()
     logger.info("WORKFLOW START")
@@ -301,6 +324,7 @@ def ask_agent(
                 "data_dictionary": data_dictionary,
                 "attempts": 0,
                 "status": "running",
+                "cross_check_feedback": feedback,
             },
             config={"callbacks": [AgentLogger()]},
         )
