@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useDataset } from "@/context/DatasetProvider";
-import { AnalysisChart, KpiStrip } from "@/components/AnalysisChart";
+import { AnalysisChart } from "@/components/AnalysisChart";
 import { CodeBlock, ThemePicker } from "@/components/CodeBlock";
 import { surfaceStyle, useCodeTheme } from "@/lib/codeThemes";
 import { PythonCodePanel, type PythonSnippet } from "@/components/PythonCodePanel";
@@ -13,6 +13,7 @@ import { hasRealSql, primarySqlFromResult, stashSandboxDraft } from "@/lib/sandb
 import { formatSql, sqlLinesToText } from "@/lib/sqlFormat";
 import { suggestQuestions } from "@/lib/suggestedQuestions";
 import { downloadTextFile } from "@/lib/csv";
+import { formatValue, prettyLabel } from "@/lib/formatValue";
 import { friendlyAgentStatus, PIPELINE_STEPS, pipelineStepIndex } from "@/lib/agentProgressUi";
 import { ArrowDown } from "lucide-react";
 import { ChatComposer } from "@/components/ChatComposer";
@@ -141,7 +142,9 @@ export function AnalysisWorkspaceView() {
   const showJump = !atBottom && turnCount > seenCount;
 
   const pythonSnippets: PythonSnippet[] = chartPanels.flatMap((panel, index) => {
-    if ((!panel.pythonCode && !panel.pythonCodeSeaborn) || !panel.pythonKind) return [];
+    // Code arrives with the answer, or (the usual case) is built by the server when the Python tab asks for it.
+    const hasCode = Boolean(panel.pythonCode || panel.pythonCodeSeaborn) && Boolean(panel.pythonKind);
+    if (!hasCode && !panel.presentationSpec) return [];
     const shown =
       panelChartKinds[index] !== undefined && panel.compatibleCharts.includes(panelChartKinds[index]!)
         ? panelChartKinds[index]!
@@ -154,7 +157,7 @@ export function AnalysisWorkspaceView() {
         plotly: panel.pythonCode ?? null,
         seaborn: panel.pythonCodeSeaborn ?? null,
         spec: panel.presentationSpec ?? null,
-        drawsKind: panel.pythonKind,
+        drawsKind: hasCode ? panel.pythonKind! : null,
         shownKind: pickChartKind(panel, shown),
       },
     ];
@@ -746,7 +749,9 @@ function ChatTurn({
                 Offline mode · computed in your browser
               </span>
             )}
-            <KpiStrip kpis={msg.kpis} />
+            <InlineAnswer result={msg} />
+            <AssumptionsList items={msg.assumptions} />
+            <ResultMeta msg={msg} />
             {canRate(msg) ? <RateAnswer msg={msg} /> : null}
           </>
         )}
@@ -767,6 +772,67 @@ function resultToCsv(result: AnalysisResult): string {
   return lines.join("\n");
 }
 
+const INLINE_ROWS = 8;
+
+function AssumptionsList({ items }: { items?: string[] }) {
+  if (!items || items.length === 0) return null;
+  return (
+    <details className="mb-3 text-[13px] text-[#55525e]">
+      <summary className="cursor-pointer font-medium text-[#4e2a84]">
+        Assumptions ({items.length})
+      </summary>
+      <ul className="mt-1.5 list-disc space-y-1 pl-5">
+        {items.map((item, index) => (
+          <li key={index}>{item}</li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+/** One quiet line under the answer: size of the result and the table it came from. */
+function ResultMeta({ msg }: { msg: AnalysisResult }) {
+  const rows = msg.tableRows.length;
+  const table = msg.kpis[2]?.sub;
+  const parts = [
+    rows > 0 ? `${rows.toLocaleString("en-US")} ${rows === 1 ? "row" : "rows"}` : null,
+    table && table !== "—" ? `from ${table}` : null,
+    msg.kpis[1]?.sub === "truncated" ? "truncated" : null,
+  ].filter(Boolean);
+  if (parts.length === 0) return null;
+  return <p className="border-t border-[#eeebf3] pt-2 text-[12px] text-[#6b6875]">{parts.join(" · ")}</p>;
+}
+
+/** The answer itself, in the chat reply: one value shown large, several rows as a short table. */
+function InlineAnswer({ result }: { result: AnalysisResult }) {
+  const { tableColumns, tableRows } = result;
+  if (tableRows.length === 0 || tableColumns.length === 0) return null;
+  if (tableRows.length === 1 && tableColumns.length === 1) {
+    return (
+      <div className="mb-3 rounded-lg border border-[#e6e4eb] bg-[#f7f6fa] px-4 py-3">
+        <p className="text-[12px] font-semibold uppercase tracking-wide text-[#6b6875]">
+          {/[()]/.test(tableColumns[0]) || tableColumns[0] === "Answer" ? "Result" : prettyLabel(tableColumns[0])}
+        </p>
+        <p className="text-[28px] font-semibold tabular-nums text-[#1c1a22]">
+          {formatValue(tableRows[0][tableColumns[0]])}
+        </p>
+      </div>
+    );
+  }
+  const shown = tableRows.slice(0, INLINE_ROWS);
+  const hidden = tableRows.length - shown.length;
+  return (
+    <div className="mb-3">
+      <SummaryTable result={{ ...result, tableRows: shown }} />
+      {hidden > 0 ? (
+        <p className="mt-1.5 text-[12px] text-[#6b6875]">
+          Showing {shown.length} of {tableRows.length} rows. Open the inspector for the full table.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 function SummaryTable({ result }: { result: AnalysisResult }) {
   return (
     <div className="overflow-x-auto rounded-lg border border-[#e6e4eb]">
@@ -775,7 +841,7 @@ function SummaryTable({ result }: { result: AnalysisResult }) {
           <tr>
             {result.tableColumns.map((c) => (
               <th key={c} scope="col" className="px-3 py-2 text-[12px] font-semibold text-[#55525e]">
-                {c}
+                {prettyLabel(c)}
               </th>
             ))}
           </tr>
@@ -785,7 +851,7 @@ function SummaryTable({ result }: { result: AnalysisResult }) {
             <tr key={rowIndex} className="border-t border-[#eeebf3] even:bg-[#f7f6fa]">
               {result.tableColumns.map((c) => (
                 <td key={c} className="px-3 py-2 tabular-nums text-[#1c1a22]">
-                  {String(row[c] ?? "")}
+                  {formatValue(row[c])}
                 </td>
               ))}
             </tr>

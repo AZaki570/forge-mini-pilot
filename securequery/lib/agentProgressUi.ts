@@ -5,7 +5,7 @@ export type AgentProgressEvent = {
 
 export const PIPELINE_STEPS = [
   { id: "generate", label: "Draft" },
-  { id: "verify", label: "Validate" },
+  { id: "verify", label: "Check" },
   { id: "execute", label: "Run" },
   { id: "visualize", label: "Chart" },
 ] as const;
@@ -13,6 +13,7 @@ export const PIPELINE_STEPS = [
 export function pipelineStepIndex(phase: string): number {
   switch (phase) {
     case "verify":
+    case "checking":
       return 1;
     case "execute":
       return 2;
@@ -34,6 +35,8 @@ export function friendlyAgentStatus(
   message: string,
   phase: string,
 ): string {
+  // The backend writes its own plain-language status while the two methods run and compare.
+  if (phase === "checking") return message;
   const upper = message.toUpperCase();
 
   if (upper.includes("WORKFLOW START")) {

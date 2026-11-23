@@ -24,12 +24,12 @@ def cross_check_enabled() -> bool:
 
 
 def cross_check_rounds() -> int:
-    """How many rounds of write, check and compare to try (1 to 4, default 2). After the last, the SQL agent's
+    """How many rounds of write, check and compare to try (1 to 4, default 3). After the last, the SQL agent's
     answer is shown marked as not verified instead of being withheld."""
     try:
-        return min(4, max(1, int(os.getenv("SECUREQUERY_CROSS_CHECK_ROUNDS", "2"))))
+        return min(4, max(1, int(os.getenv("SECUREQUERY_CROSS_CHECK_ROUNDS", "3"))))
     except ValueError:
-        return 2
+        return 3
 
 
 DEBUG_ENV = "SECUREQUERY_DEBUG"

@@ -81,6 +81,8 @@ class Presentation(BaseModel):
     # Set by the visualization stage after validation. Hidden from the model's output schema.
     python_code: SkipJsonSchema[str | None] = None
     python_code_seaborn: SkipJsonSchema[str | None] = None
+    # True when the scripts were left out of the response to keep it small; POST /v1/viz/code builds them.
+    code_on_demand: SkipJsonSchema[bool] = False
 
 
 class MethodReport(BaseModel):

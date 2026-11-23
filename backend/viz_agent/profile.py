@@ -66,3 +66,17 @@ def build_profile(data: QueryData) -> dict[str, Any]:
         "truncated": data.truncated,
         "columns": columns,
     }
+
+
+def is_simple_shape(data: QueryData) -> bool:
+    """A result a rule can chart without asking the model: a handful of labelled values (a label or time column and
+    one number column), or a time-like first column with a number. The model adds little there."""
+    if len(data.columns) != 2 or data.truncated or not 2 <= data.row_count <= 40:
+        return False
+    first, second = data.columns
+    values = [row.get(second.key) for row in data.rows]
+    present = [v for v in values if v is not None]
+    if not present or not all(_is_number(v) for v in present):
+        return False
+    labels = [row.get(first.key) for row in data.rows]
+    return not all(_is_number(v) for v in labels if v is not None) or bool(_TIME_NAME.search(first.key))

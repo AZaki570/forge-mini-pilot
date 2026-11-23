@@ -6,6 +6,7 @@ import csv
 import json
 import os
 import re
+import queue
 import threading
 import uuid
 from contextlib import asynccontextmanager
@@ -425,7 +426,7 @@ def _scoped(mounted: MountedDataset, scope: QueryScope | None) -> MountedDataset
 
 def _checked_result(request: QueryRequest, mounted: MountedDataset, run_sql_agent, checker, *,
                     demo_mode: bool = False, conversation_history: list[dict[str, str]] | None = None,
-                    scope_note: str | None = None) -> FinalResult:
+                    scope_note: str | None = None, on_status=None) -> FinalResult:
     """Runs the independent cross-check, then records the outcome. Shared by real and demo mode."""
     task_type = "both"
     try:
@@ -439,6 +440,7 @@ def _checked_result(request: QueryRequest, mounted: MountedDataset, run_sql_agen
             conversation_history=conversation_history,
             scope_note=scope_note,
             max_rounds=cross_check_rounds(),
+            **({"on_status": on_status} if on_status else {}),
         )
     except Exception as exc:
         return build_error_final_result(
@@ -485,7 +487,7 @@ def _unchecked_result(request: QueryRequest, run_sql_agent) -> FinalResult:
     return result
 
 
-def _run_sql_agent(request: QueryRequest, mounted: MountedDataset) -> FinalResult:
+def _run_sql_agent(request: QueryRequest, mounted: MountedDataset, on_status=None) -> FinalResult:
     """Stage 1: write, verify and independently cross-check the SQL. Produces the answer and data, no charts."""
     task_type = "both"
     if demo.is_demo():
@@ -493,7 +495,7 @@ def _run_sql_agent(request: QueryRequest, mounted: MountedDataset) -> FinalResul
         agents = demo.demo_agents(request.question, mounted.frame, mounted.dictionary)
         if agents is None:
             return build_error_final_result(question=request.question, error=demo.DEMO_DECLINE)
-        return _checked_result(request, mounted, *agents, demo_mode=True)
+        return _checked_result(request, mounted, *agents, demo_mode=True, on_status=on_status)
 
     model_provider = get_active_model_provider()
     configuration = get_model_selection_status(model_provider)
@@ -531,6 +533,7 @@ def _run_sql_agent(request: QueryRequest, mounted: MountedDataset) -> FinalResul
         return _checked_result(
             request, mounted, run_sql_agent, checker,
             conversation_history=history, scope_note=SCOPE_NOTE if request.scope else None,
+            on_status=on_status,
         )
     except Exception as exc:
         return build_error_final_result(
@@ -560,6 +563,7 @@ def _run_visualization_agent(
             fix_steps=mounted.fix_steps if mounted else None,
             # The script and the Run endpoint use the whole cohort, so they would not match a scoped answer.
             with_code=not scoped,
+            code_on_demand=True,
         )
     except Exception:
         logger.exception("VIZ FAILED | returning the table")
@@ -854,7 +858,23 @@ def query_stream(request: QueryRequest) -> StreamingResponse:
         except HTTPException as exc:
             yield _event("error", message=str(exc.detail))
             return
-        sql_result = _run_sql_agent(request, mounted)
+        # The check runs in a worker thread so its status lines can be streamed while it works.
+        updates: queue.Queue = queue.Queue()
+        box: dict[str, FinalResult] = {}
+
+        def work() -> None:
+            try:
+                box["result"] = _run_sql_agent(request, mounted, on_status=lambda text: updates.put(text))
+            except Exception as exc:  # _run_sql_agent handles its own errors; this is a last resort
+                box["result"] = build_error_final_result(
+                    question=request.question, error=f"The request could not be completed ({type(exc).__name__}).")
+            finally:
+                updates.put(None)
+
+        threading.Thread(target=work, daemon=True).start()
+        while (text := updates.get()) is not None:
+            yield _event("progress", message=text, phase="checking")
+        sql_result = box["result"]
         if sql_result.status == "success" and sql_result.answer and sql_result.answer.type == "table":
             yield _event("progress", message="Choosing the best chart", phase="visualizing")
         response = QueryResponse(

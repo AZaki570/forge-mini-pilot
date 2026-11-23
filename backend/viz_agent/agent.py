@@ -8,6 +8,7 @@ takes over whenever the model is unavailable or returns nothing usable.
 from __future__ import annotations
 
 import json
+import os
 from functools import lru_cache
 from pathlib import Path
 
@@ -18,7 +19,7 @@ from sql_agent.agent import create_chat_model
 from sql_agent.config import logger
 from sql_agent.state import FinalResult, Presentation
 
-from .profile import build_profile
+from .profile import build_profile, is_simple_shape
 from .state import VisualizationResponse
 from .codegen import build_scripts
 from .validate import CHART_PRESENTATION_TYPES, build_presentations
@@ -86,6 +87,7 @@ def visualize_result(
     cohort_file: str | None = None,
     fix_steps: list[dict] | None = None,
     with_code: bool = True,
+    code_on_demand: bool = False,
 ) -> FinalResult:
     """Attach chart presentations to a successful SQL result. Never changes anything else."""
     if result.status != "success" or result.data is None or result.answer is None:
@@ -100,6 +102,9 @@ def visualize_result(
         candidates: list[dict] | None = []  # partial rows cannot support trustworthy charts
     elif agent is None:
         candidates = None
+    elif is_simple_shape(data) and os.getenv("SECUREQUERY_VIZ_MODEL", "auto").strip().lower() != "always":
+        # One label column and one number column: the rule-based chart is as good, and this skips a model call.
+        candidates = None
     else:
         candidates = _propose(agent, result)
     if candidates is not None:
@@ -107,15 +112,18 @@ def visualize_result(
     presentations = build_presentations(data=data, candidates=candidates, title=title)
     sql = result.metadata.sql if result.metadata else None
 
-    def with_code(p: Presentation) -> Presentation:
+    def attach_code(p: Presentation) -> Presentation:
         if not with_code:
             return p
+        if code_on_demand:
+            # The scripts are large and most answers never open the Python tab, so they are built on request.
+            return p.model_copy(update={"code_on_demand": True})
         scripts = build_scripts(p, data, sql=sql, cohort_file=cohort_file, fix_steps=fix_steps)
         return p.model_copy(
             update={"python_code": scripts["plotly"], "python_code_seaborn": scripts["seaborn"]}
         )
 
-    charts = [with_code(p) for p in presentations if p.type in CHART_PRESENTATION_TYPES]
+    charts = [attach_code(p) for p in presentations if p.type in CHART_PRESENTATION_TYPES]
     primary: Presentation | None = (
         charts[0] if charts else (presentations[0] if presentations else result.presentation)
     )

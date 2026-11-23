@@ -66,7 +66,7 @@ def test_feedback_reaches_the_sql_agent(mounted, monkeypatch):
     monkeypatch.setattr(main, "checker_llm", lambda provider: fake_llm(DOUBLE_COUNT))
     main.query(QueryRequest(dataset_id="synthetic", question=QUESTION))
     assert seen[0] is None
-    assert len(seen) == 2 and all(seen[1:])  # two rounds by default (SECUREQUERY_CROSS_CHECK_ROUNDS)
+    assert len(seen) == 3 and all(seen[1:])  # three rounds by default (SECUREQUERY_CROSS_CHECK_ROUNDS)
 
 
 def test_data_team_report_appends_line(tmp_path, monkeypatch):

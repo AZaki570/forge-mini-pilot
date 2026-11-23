@@ -19,6 +19,14 @@ describe("friendlyAgentStatus", () => {
   });
 });
 
+describe("cross-check status", () => {
+  it("shows the backend's own status text", () => {
+    const text = "The two methods disagreed. Retrying with feedback (round 2 of 3)…";
+    expect(friendlyAgentStatus(text, "checking")).toBe(text);
+    expect(pipelineStepIndex("checking")).toBe(1);
+  });
+});
+
 describe("pipelineStepIndex", () => {
   it("orders phases", () => {
     expect(pipelineStepIndex("generate")).toBe(0);

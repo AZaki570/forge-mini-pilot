@@ -11,6 +11,7 @@ LOCAL_SETTINGS = (
     "SECUREQUERY_CHECKER_ATTEMPTS",
     "SECUREQUERY_CROSS_CHECK",
     "SECUREQUERY_DEBUG",
+    "SECUREQUERY_VIZ_MODEL",
     "SECUREQUERY_ENGINE",
     "SECUREQUERY_PYTHON_SANDBOX",
     "FORGE_FAKE_AI",
@@ -25,3 +26,5 @@ def _default_settings(monkeypatch):
     # Most tests look at the details of a disagreement, so debug output is on here. The app's own default is off;
     # the tests for that set SECUREQUERY_DEBUG=off themselves.
     monkeypatch.setenv("SECUREQUERY_DEBUG", "on")
+    # Tests that fake the chart-picking model expect it to be asked; the app skips it for simple results.
+    monkeypatch.setenv("SECUREQUERY_VIZ_MODEL", "always")

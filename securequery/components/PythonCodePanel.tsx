@@ -16,8 +16,8 @@ export interface PythonSnippet {
   seaborn: string | null;
   /** Chart spec the server re-validates and renders for Run. */
   spec: Record<string, unknown> | null;
-  /** The chart kind these scripts draw. */
-  drawsKind: ChartKind;
+  /** The chart kind these scripts draw, or null when none came with the answer and they are fetched on demand. */
+  drawsKind: ChartKind | null;
   /** The chart kind currently shown in the Chart tab. */
   shownKind: ChartKind;
 }
@@ -213,9 +213,11 @@ function SnippetCard({
       ) : variant?.status === "error" ? (
         <div role="alert" className="space-y-2 px-4 py-4 text-[13px]">
           <p style={{ color: "#f5b45c" }}>{variant.message}</p>
-          <p className="text-[var(--code-muted)]">
-            Switch the chart type back to see the {CHART_LABELS[s.drawsKind]} script.
-          </p>
+          {s.drawsKind && (
+            <p className="text-[var(--code-muted)]">
+              Switch the chart type back to see the {CHART_LABELS[s.drawsKind]} script.
+            </p>
+          )}
         </div>
       ) : (
         <p className="px-4 py-4 text-[13px] text-[var(--code-muted)]">

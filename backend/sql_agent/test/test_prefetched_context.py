@@ -167,6 +167,7 @@ def test_both_agents_are_told_strictly_that_a_row_is_an_icu_day_not_a_person():
     from pathlib import Path
 
     from llm_checker.agent import COUNTING_RULES, GENERATE, REVIEW, build_checker_context
+    from shared_context import COUNTING_RULES as SQL_RULES
 
     note = _payload(build_prefetched_context("how many patients"))["grain_note"]
     assert "STRICT RULE" in note and "a row is never a person" in note
@@ -176,14 +177,16 @@ def test_both_agents_are_told_strictly_that_a_row_is_an_icu_day_not_a_person():
 
     prompt = build_system_prompt()
     assert "{{COUNTING_RULES}}" not in prompt
-    assert COUNTING_RULES.strip() in prompt  # the SQL agent and the checker are told the same rule
+    assert SQL_RULES.strip() in prompt
+    assert COUNTING_RULES.strip() not in prompt  # the checker has its own, differently worded rules
     assert "Each row is one day\nin the ICU for one patient" in prompt
     assert "a row is never a person" in prompt and "not 5 different people" in prompt
     assert "never use COUNT(*) to count" in prompt
-    for text in (COUNTING_RULES, GENERATE, REVIEW):
-        assert "STRICT RULE" in text and "a row is never a person" in text and "not 5 different people" in text
-        assert "never use COUNT(*) to count" in text
-    assert "a row is never a person" in json.loads(build_checker_context())["row_grain"]
+    for text in (GENERATE, REVIEW):
+        assert "never a person" in text and "DISTINCT" in text
+    assert "SELECT DISTINCT patient_id" in COUNTING_RULES and COUNTING_RULES != SQL_RULES
+    grain = json.loads(build_checker_context())["row_grain"]
+    assert "never a person" in grain and "DISTINCT" in grain
 
 
 def test_both_agents_get_the_same_conversation_and_scope():
@@ -224,15 +227,128 @@ def test_token_trims_keep_what_the_models_need():
     narrow = checker_context("what is the average age")
     by_name = {e["variable"]: e for e in narrow["dictionary"]}
     assert len(narrow["dictionary"]) == len(full["dictionary"])
-    assert "description" in by_name["age_years"]
-    assert "description" not in by_name["sex"] and by_name["sex"].get("units_or_values")
+    assert "age_years" in narrow["column_notes"] and "sex" not in narrow["column_notes"]
+    assert by_name["sex"].get("units_or_values")
+    assert list(narrow)[-1] == "column_notes"  # the question-dependent part comes last
     assert len(_json.dumps(narrow)) < len(_json.dumps(full))
 
     # The review gets only the columns the SQL uses, with no descriptions.
     used = review_context(full, "SELECT AVG(age_years) FROM patients")
     assert [e["variable"] for e in used["dictionary"]] == ["age_years"]
-    assert "description" not in used["dictionary"][0] and used["row_grain"]
+    assert used["row_grain"] and "column_notes" not in used
 
     # Long earlier replies are clipped.
     text = format_conversation([{"role": "assistant", "content": "x" * 5000}])
     assert len(text) < TURN_CHARS + 120
+
+
+def test_stable_parts_come_first_for_prompt_caching(monkeypatch):
+    import json as _json
+    from sql_agent.agent import _prompt_cache_options
+    from sql_agent.prefetched_context import build_generator_user_message
+
+    a = build_generator_user_message(question="what is the average age")
+    b = build_generator_user_message(question="how many patients were on ventilation")
+    # Same dataset, different questions: the messages share a long identical start (task text, schema, grain,
+    # column levels) and only differ later, where the question-dependent dictionary entries begin.
+    shared = 0
+    for x, y in zip(a, b):
+        if x != y:
+            break
+        shared += 1
+    assert shared > 0.5 * min(len(a), len(b))
+    keys = list(_payload(a[a.index("<prefetched_context>"):]).keys())
+    assert keys.index("schema") < keys.index("grain_note") < keys.index("data_dictionary")
+    assert a.rstrip().endswith("what is the average age")
+
+    monkeypatch.delenv("SECUREQUERY_PROMPT_CACHE_KEY", raising=False)
+    assert _prompt_cache_options() == {}
+    monkeypatch.setenv("SECUREQUERY_PROMPT_CACHE_KEY", "securequery")
+    assert _prompt_cache_options() == {"model_kwargs": {"prompt_cache_key": "securequery"}}
+
+
+def test_usage_logger_reports_cached_tokens(caplog):
+    import logging
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, LLMResult
+    from sql_agent.callbacks import UsageLogger
+
+    message = AIMessage(content="x", usage_metadata={
+        "input_tokens": 5000, "output_tokens": 120, "total_tokens": 5120,
+        "input_token_details": {"cache_read": 4608}, "output_token_details": {"reasoning": 40},
+    })
+    with caplog.at_level(logging.INFO):
+        UsageLogger().on_llm_end(LLMResult(generations=[[ChatGeneration(message=message)]]))
+    assert any("in=5000 cached=4608 out=120 reasoning=40" in r.getMessage() for r in caplog.records)
+
+
+def test_a_retry_message_starts_with_the_first_message_so_the_provider_cache_applies():
+    from sql_agent.prefetched_context import build_generator_user_message
+
+    first = build_generator_user_message(question="what is the average age")
+    retry = build_generator_user_message(
+        question="what is the average age",
+        retry_body="DuckDB execution failed.\nError: Binder Error\n\nPrevious SQL candidate:\nSELECT 1",
+    )
+    stable = first[: first.index("\n\nLatest user message:")]
+    assert retry.startswith(stable)  # schema, grain, dictionary and examples are not re-ordered or re-worded
+    assert len(retry) - len(stable) < 400  # only the failure details are new
+
+
+def test_both_agents_open_with_row_is_icu_day_statement():
+    from shared_context import CHECKER_ROW_GRAIN, ROW_GRAIN
+    from llm_checker import agent as checker
+    assert "ONE DAY in the ICU for ONE patient" in ROW_GRAIN and "NOT a person" in ROW_GRAIN
+    assert "SELECT DISTINCT patient_id" in ROW_GRAIN
+    assert ROW_GRAIN != CHECKER_ROW_GRAIN  # the two agents are worded independently
+    assert checker.GENERATE.startswith(CHECKER_ROW_GRAIN) and checker.REVIEW.startswith(CHECKER_ROW_GRAIN)
+    from sql_agent import agent as sql
+    text = sql.PROMPT_PATH.read_text(encoding="utf-8")
+    assert "{{ROW_GRAIN}}" in text
+
+
+def test_prompts_steer_away_from_nested_aggregates():
+    from llm_checker.agent import COUNTING_RULES
+    from sql_agent.agent import build_system_prompt
+
+    assert "CORR(x, y)" in build_system_prompt() and "BinderException" in build_system_prompt()
+    assert "CORR(x, y)" in COUNTING_RULES
+
+
+def test_both_prompts_forbid_inventing_a_breakdown():
+    from llm_checker.agent import COUNTING_RULES
+    from sql_agent.agent import build_system_prompt
+
+    assert "Do not invent a breakdown" in build_system_prompt()
+    assert "no grouping the user did not request" in COUNTING_RULES
+
+
+def test_answer_shape_by_question_type():
+    from shared_context import answer_shape
+
+    assert answer_shape("Is age related to bmi?") == "single"
+    assert answer_shape("How many patients are there?") == "single"
+    assert answer_shape("What is the average BMI?") == "single"
+    assert answer_shape("What is the average BMI by sex?") == "grouped"
+    assert answer_shape("Which sex has the highest mortality?") == "ranked"
+    assert answer_shape("Show average heart rate by ICU day") == "trend"
+    assert answer_shape("List the patients on a ventilator") is None
+
+
+def test_both_agents_get_an_output_format_for_the_question():
+    from llm_checker.agent import check_question
+    from sql_agent.prefetched_context import build_generator_user_message
+
+    message = build_generator_user_message(question="What is the average BMI by sex?")
+    assert "OUTPUT FORMAT" in message and "Do NOT add a count" in message
+    seen = []
+
+    def model(system, user):
+        seen.append(user)
+        raise RuntimeError("stop")
+
+    try:
+        check_question("What is the average BMI by sex?", model=model)
+    except Exception:
+        pass
+    assert any("answer_format" in u for u in seen)

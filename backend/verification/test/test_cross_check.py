@@ -162,6 +162,17 @@ def test_checker_exception_is_failed_round(frame, dictionary):
     assert result.metadata.cross_check.rounds == 2
 
 
+def test_only_the_failed_side_runs_again(frame, dictionary):
+    sql_seen, statuses = [], []
+    result = cross_check(
+        QUESTION, frame=frame, dictionary=dictionary,
+        run_sql_agent=sql_agent_returning(VENT_40, seen=sql_seen),
+        checker=checker_returning(ValueError("bad json"), GOLD), on_status=statuses.append)
+    assert result.metadata.cross_check.status == "agreed"
+    assert len(sql_seen) == 1  # the SQL agent's good answer was kept, not recomputed
+    assert any("Retrying only that one" in text for text in statuses)
+
+
 TABLE_SQL = ("SELECT sex, COUNT(DISTINCT patient_id) AS n, AVG(highest_lactate_mmol_l) AS avg_lactate "
              "FROM patients WHERE highest_lactate_mmol_l IS NOT NULL GROUP BY sex")
 TABLE_CODE = ("sub = df[df.highest_lactate_mmol_l.notna()]\n"

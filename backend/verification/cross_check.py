@@ -135,7 +135,15 @@ def cross_check(
     max_rounds: int = 3,
     conversation_history: list[dict[str, str]] | None = None,
     scope_note: str | None = None,
+    on_status: Callable[[str], None] | None = None,
 ) -> FinalResult:
+    def say(text: str) -> None:
+        if on_status:
+            try:
+                on_status(text)
+            except Exception:  # status text is cosmetic; never break the check over it
+                pass
+
     columns = parse_dictionary(dictionary)
     brief = build_brief(frame, columns)
     facts = dataset_facts(frame, columns)
@@ -155,22 +163,32 @@ def cross_check(
         return checker_attempt("checker", shaped_checker, question, brief, feedback_for_checker, sandbox, frame)
 
     previous_shape: str | None = None
+    # After a round where only one side's code failed to run, the other side's answer is still good: only the failed
+    # side is run again (saving a full model call), and the two are compared again.
+    rerun_writer = rerun_checker = True
     for round_number in range(1, max_rounds + 1):
+        say("Writing the SQL and running an independent check…" if round_number == 1 else
+            f"The two methods disagreed. Retrying with feedback (round {round_number} of {max_rounds})…"
+            if rerun_writer and rerun_checker else
+            f"One check could not run. Retrying only that one (round {round_number} of {max_rounds})…")
         # The SQL agent and the checker never read each other's output, so they run at the same time. The checker
         # is told the answer shape the SQL agent produced on the last round (none on the first), and is re-run once
         # with the right shape if its answer came back in the other one.
         with ThreadPoolExecutor(max_workers=2) as pool:
-            checker_future = pool.submit(run_checker, checker_feedback, previous_shape)
-            writer_future = pool.submit(run_sql_agent, feedback)
-            try:
-                final = writer_future.result()
-            except Exception as exc:  # the SQL agent normally handles its own errors; never crash here
-                error = build_error_final_result(question=question, error=f"The request could not be completed ({type(exc).__name__}).")
-                return _mark(error, CrossCheck(status="not_checked", rounds=round_number))
-            if final.status in ("clarification_required", "error"):
-                return _mark(final, CrossCheck(status="not_checked", rounds=round_number))
-            checker_side = checker_future.result()
+            checker_future = pool.submit(run_checker, checker_feedback, previous_shape) if rerun_checker else None
+            writer_future = pool.submit(run_sql_agent, feedback) if rerun_writer else None
+            if writer_future is not None:
+                try:
+                    final = writer_future.result()
+                except Exception as exc:  # the SQL agent normally handles its own errors; never crash here
+                    error = build_error_final_result(question=question, error=f"The request could not be completed ({type(exc).__name__}).")
+                    return _mark(error, CrossCheck(status="not_checked", rounds=round_number))
+                if final.status in ("clarification_required", "error"):
+                    return _mark(final, CrossCheck(status="not_checked", rounds=round_number))
+            if checker_future is not None:
+                checker_side = checker_future.result()
 
+        say("Comparing the two answers…")
         writer = final_to_attempt(final, frame.columns)
         shape = shape_of(final)
         previous_shape = shape
@@ -194,6 +212,9 @@ def cross_check(
                                        verdict.reason if verdict.category == "shape" else None))
         feedback = side_feedback(verdict, writer, checker_side) if verdict.feedback else verdict.feedback
         checker_feedback = side_feedback(verdict, checker_side, writer) if verdict.feedback else verdict.feedback
+        rerun_writer = rerun_checker = True
+        if verdict.category == "failed_run" and writer.run.ok != checker_side.run.ok:
+            rerun_writer, rerun_checker = not writer.run.ok, not checker_side.run.ok
 
     # No more rounds and the two methods still disagree: the answer is withheld. With SECUREQUERY_DEBUG on the
     # clinician sees what happened; otherwise only a short, generic message (no SQL, no method details).

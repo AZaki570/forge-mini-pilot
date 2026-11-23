@@ -11,13 +11,13 @@ if __package__ in (None, ""):
     __package__ = "sql_agent"
 
 from dotenv import load_dotenv
-from shared_context import COUNTING_RULES
+from shared_context import COUNTING_RULES, ROW_GRAIN
 from langchain.agents import create_agent
 from langchain.agents.middleware import ModelCallLimitMiddleware
 from langchain_core.rate_limiters import InMemoryRateLimiter
 from langchain_openai import ChatOpenAI
 
-from .callbacks import AgentLogger
+from .callbacks import AgentLogger, UsageLogger
 from .config import (
     GENERATOR_MODEL_CALL_LIMIT,
     PROMPT_PATH,
@@ -50,6 +50,15 @@ def _first_env_value(*names: str) -> str | None:
         if value and value.casefold() not in _AZURE_PLACEHOLDERS:
             return value
     return None
+
+
+def _prompt_cache_options() -> dict:
+    """Azure caches the start of a long prompt on its own (1,024 tokens or more, no setting needed), and the start of
+    every SQL agent and checker request is now identical on purpose. SECUREQUERY_PROMPT_CACHE_KEY sets Azure's
+    `prompt_cache_key`, which routes requests that share a start to the same cache so more of them hit it. Off by
+    default because older API versions reject the field; set it (any text) once your deployment accepts it."""
+    key = os.getenv("SECUREQUERY_PROMPT_CACHE_KEY", "").strip()
+    return {"model_kwargs": {"prompt_cache_key": key}} if key else {}
 
 
 def _azure_base_endpoint(value: str | None) -> str | None:
@@ -159,7 +168,7 @@ def get_model_selection_status(provider: str | None = None) -> dict[str, object]
 
 @lru_cache(maxsize=1)
 def build_system_prompt() -> str:
-    system_prompt = PROMPT_PATH.read_text(encoding="utf-8").replace("{{COUNTING_RULES}}", COUNTING_RULES.strip())
+    system_prompt = PROMPT_PATH.read_text(encoding="utf-8").replace("{{COUNTING_RULES}}", COUNTING_RULES.strip()).replace("{{ROW_GRAIN}}", ROW_GRAIN)
     return f"""
 {system_prompt}
 
@@ -218,6 +227,8 @@ def _build_chat_model(provider: str):
             api_version=settings["api_version"],
             api_key=settings["api_key"],
             rate_limiter=make_rate_limiter(),
+            callbacks=[UsageLogger()],
+            **_prompt_cache_options(),
         )
     if provider == "llama_cpp":
         settings = _llama_cpp_model_settings()
@@ -225,6 +236,7 @@ def _build_chat_model(provider: str):
             model=settings["model"],
             api_key=settings["api_key"],
             base_url=settings["base_url"],
+            callbacks=[UsageLogger()],
         )
     if provider == "anthropic":
         from langchain_anthropic import ChatAnthropic

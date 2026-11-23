@@ -16,3 +16,20 @@ class AgentLogger(BaseCallbackHandler):
 
     def on_llm_error(self, error, **kwargs):
         logger.error("MODEL ERROR | %s", error)
+
+
+class UsageLogger(BaseCallbackHandler):
+    """Logs token use per model call, including how many input tokens came from the provider's prompt cache."""
+
+    def on_llm_end(self, response, **kwargs):
+        for generations in response.generations:
+            for generation in generations:
+                usage = getattr(getattr(generation, "message", None), "usage_metadata", None) or {}
+                if not usage:
+                    continue
+                details = usage.get("input_token_details") or {}
+                reasoning = (usage.get("output_token_details") or {}).get("reasoning", 0)
+                logger.info(
+                    "TOKENS | in=%s cached=%s out=%s reasoning=%s",
+                    usage.get("input_tokens"), details.get("cache_read", 0), usage.get("output_tokens"), reasoning,
+                )

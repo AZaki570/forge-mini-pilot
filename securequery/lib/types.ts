@@ -126,6 +126,8 @@ export interface AnalysisResult {
   question: string;
   headline: string;
   interpretation: string;
+  /** What the agent assumed, kept apart from the summary so the reply can fold it away. */
+  assumptions?: string[];
   kpis: [KpiCell, KpiCell, KpiCell, KpiCell];
   chartKind: ChartKind;
   chartData: Record<string, string | number | null>[];

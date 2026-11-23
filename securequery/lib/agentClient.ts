@@ -47,6 +47,8 @@ export interface AgentPresentationPayload {
   source?: "model" | "inferred" | null;
   python_code?: string | null;
   python_code_seaborn?: string | null;
+  /** The server left the scripts out of the response; the Python tab asks for them. */
+  code_on_demand?: boolean;
   x_label?: string | null;
   y_label?: string | null;
   color_label?: string | null;
@@ -177,7 +179,10 @@ function buildChartView(
     pythonCode: presentation.python_code ?? undefined,
     pythonCodeSeaborn: presentation.python_code_seaborn ?? undefined,
     pythonKind: presentation.python_code || presentation.python_code_seaborn ? requested : undefined,
-    presentationSpec: presentation.python_code || presentation.python_code_seaborn ? { ...presentation } : undefined,
+    presentationSpec:
+      presentation.python_code || presentation.python_code_seaborn || presentation.code_on_demand
+        ? { ...presentation }
+        : undefined,
   };
 }
 
@@ -254,16 +259,14 @@ export function mapAgentResultToAnalysis(
       ? (payload.error ?? "The SQL agent returned an error.")
       : payload.status === "clarification_required"
         ? (payload.clarification_question ?? "")
-        : [
+        : uniqueSentences([
             answer?.summary,
             primary?.chartDescription ?? presentation?.description,
-            meta?.assumptions?.length
-              ? `Assumptions: ${meta.assumptions.join("; ")}`
-              : null,
-            meta?.verified ? "SQL verified and executed on server dataset." : null,
-          ]
-            .filter(Boolean)
-            .join(" ");
+          ]);
+
+  const assumptions = disagreed || payload.status !== "success"
+    ? []
+    : dedupeAgainst(meta?.assumptions ?? [], interpretation);
 
   const kpis: AnalysisResult["kpis"] = [
     {
@@ -300,6 +303,7 @@ export function mapAgentResultToAnalysis(
     question,
     headline,
     interpretation,
+    assumptions: assumptions.length ? assumptions : undefined,
     kpis,
     chartKind,
     compatibleCharts,
@@ -479,6 +483,33 @@ export function scopeApplied(
   echoed: { column: string; id: string } | null | undefined,
 ): boolean {
   return !!echoed && echoed.column === requested.column && echoed.id === requested.id;
+}
+
+const normal = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+/** Joins texts, dropping any that repeat (or are contained in) one already kept. */
+export function uniqueSentences(parts: (string | null | undefined)[]): string {
+  const kept: string[] = [];
+  for (const part of parts) {
+    const text = part?.trim();
+    if (!text) continue;
+    const key = normal(text);
+    if (kept.some((k) => normal(k).includes(key) || key.includes(normal(k)))) continue;
+    kept.push(text);
+  }
+  return kept.join(" ");
+}
+
+/** Assumptions that only restate the summary are left out. */
+export function dedupeAgainst(items: string[], summary: string): string[] {
+  const base = normal(summary);
+  const seen = new Set<string>();
+  return items.filter((item) => {
+    const key = normal(item);
+    if (!key || base.includes(key) || (base.length > 0 && key.includes(base)) || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 export async function querySqlAgentStream(

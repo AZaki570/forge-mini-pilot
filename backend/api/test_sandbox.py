@@ -132,8 +132,14 @@ def test_visualization_scripts_use_the_mounted_cohort_file(monkeypatch):
     )
     out = main._run_visualization_agent(result, mounted)
     chart = out.presentations[0]
-    assert "COHORT_PATH = 'my cohort.csv'" in chart.python_code
-    assert "1 data fix(es) you approved" in chart.python_code_seaborn
+    # The response leaves the scripts out; they are built when the Python tab asks for them.
+    assert chart.code_on_demand and chart.python_code is None
+    from api.main import VizCodeRequest, viz_code
+
+    monkeypatch.setitem(main._datasets, "viz", mounted)
+    built = viz_code(VizCodeRequest(dataset_id="viz", sql=sql, presentation=chart.model_dump(mode="json")))
+    assert "COHORT_PATH = 'my cohort.csv'" in built.python_code
+    assert "1 data fix(es) you approved" in built.python_code_seaborn
 
 
 def test_generated_script_reproduces_the_app_result_after_mount_fixes(tmp_path, monkeypatch):
