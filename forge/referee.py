@@ -7,7 +7,7 @@ patient values, and never tells the checker what the writer got.
 import math
 
 from forge.contracts import Attempt, Scalar, Table, Verdict
-from forge.tables import FEEDBACK as TABLE_FEEDBACK, compare_tables
+from forge.tables import FEEDBACK as TABLE_FEEDBACK, compare_tables, group_set_verdict
 
 REL_TOL = 1e-3
 ABS_TOL = 0.051  # allows rounding to 1 decimal place
@@ -73,6 +73,21 @@ def _sanity_problem(attempt: Attempt, facts: dict) -> str | None:
     return None
 
 
+def _several_measures(writer: Attempt, checker: Attempt) -> bool:
+    """Two tables that each hold more than one measure column (a rate, a mean, a count side by side).
+
+    One declared unit cannot describe such a table, so the two sides may label it differently (one says "patients",
+    the other "value") without disagreeing about anything. Each column is still compared cell by cell."""
+    if not (isinstance(writer.run.answer, Table) and isinstance(checker.run.answer, Table)):
+        return False
+    try:
+        from forge.tables import _layout
+
+        return len(_layout(writer)[2]) > 1 and len(_layout(checker)[2]) > 1
+    except Exception:
+        return False
+
+
 def referee(writer: Attempt, checker: Attempt, facts: dict) -> Verdict:
     for attempt in (writer, checker):
         if not attempt.run.ok:
@@ -84,7 +99,22 @@ def referee(writer: Attempt, checker: Attempt, facts: dict) -> Verdict:
         return Verdict(status="unclear", category="ambiguous", reason="The question can mean more than one thing.",
                        interpretations=meanings)
 
-    if writer.reply.unit != checker.reply.unit:
+    # Two tables with different group sets: say so before the unit, because a dropped filter can also change the unit.
+    if isinstance(writer.run.answer, Table) and isinstance(checker.run.answer, Table):
+        writer_empty, checker_empty = not writer.run.answer.rows, not checker.run.answer.rows
+        if writer_empty and checker_empty:
+            # Both methods found that nothing qualifies (for example every group is below a minimum size).
+            return Verdict(status="pass", reason="Both checks agree that no rows qualify.", answer=writer.run.answer)
+        if writer_empty != checker_empty:
+            return Verdict(status="retry", category="groups",
+                           reason="One method returned no rows and the other returned some, which usually means a "
+                                  "filter was applied by only one side.",
+                           feedback=TABLE_FEEDBACK["groups"])
+        verdict = group_set_verdict(writer, checker)
+        if verdict:
+            return verdict
+
+    if writer.reply.unit != checker.reply.unit and not _several_measures(writer, checker):
         return Verdict(status="retry", category="unit", reason=f"The checks counted different things: the writer's unit is "
                                               f"{writer.reply.unit} and the checker's unit is {checker.reply.unit}.",
                        feedback="The two independent checks disagreed about the unit of the answer. Re-read the "

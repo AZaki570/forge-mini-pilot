@@ -9,7 +9,7 @@ from forge.contracts import Agent, AgentReply
 from forge.llm import call_llm
 
 REPLY_FORMAT = """Reply with ONE JSON object, inside a ```json fenced block, with these fields:
-- "code": pandas code. A DataFrame `df` and the module `pd` already exist. The code must set a variable named `answer` to a single number, a short string, or a small pandas DataFrame (at most 100 rows, one row per group) when the answer is a table. For a table, `answer` must be a DataFrame (for example `df.groupby('sex')['age_years'].mean().reset_index()`), never a dict, list or transposed frame.
+- "code": pandas code. A DataFrame `df` and the module `pd` already exist. The code must set a variable named `answer` to a single number, a short string, or a small pandas DataFrame (at most 100 rows, one row per group) when the answer is a table. For a table, `answer` must be a DataFrame (for example `df.groupby('<group column>')['<numeric column>'].mean().reset_index()`), never a dict, list or transposed frame.
 - "unit": what `answer` (or each value in the table) counts or measures. One of "patients", "icu_stays", "days" (patient-days), "percent", "value", "text". Use "value" for any measurement, such as an average age, a mean, a median, a rate or a score: never the measurement's own unit (not "years", "mmHg" or "kg").
 - "denominator": for a percent, what it is out of: "patients", "icu_stays" or "days". Otherwise null.
 - "key_columns": for a table, the names of the grouping columns in your DataFrame, in order. Otherwise an empty list.
@@ -56,7 +56,7 @@ UNIT_ALIASES = {
     "patient": "patients", "people": "patients", "persons": "patients", "person": "patients",
     "icu_stay": "icu_stays", "stay": "icu_stays", "stays": "icu_stays", "visit": "icu_stays", "visits": "icu_stays",
     "icu_visit": "icu_stays", "icu_visits": "icu_stays", "encounters": "icu_stays",
-    "day": "days", "patient_day": "days", "patient_days": "days", "icu_day": "days", "icu_days": "days",
+    "day": "days", "patient_day": "days", "patient_days": "days",
     "%": "percent", "percentage": "percent", "pct": "percent", "proportion": "percent",
     "string": "text", "category": "text", "label": "text",
 }
@@ -73,6 +73,18 @@ def _normal(word: str) -> str:
     return re.sub(r"[\s-]+", "_", word.strip().lower())
 
 
+def _day_unit_words() -> set[str]:
+    """The name of the active dataset's day column (and its plural) also means "days" as a unit. It comes from the
+    dictionary, not from a fixed list; nothing is added when the dictionary does not identify a day column."""
+    try:
+        from core.dataset_roles import current_roles
+
+        day = current_roles()["day"]
+    except Exception:  # no dataset bound, or the roles cannot be read: no extra words
+        return set()
+    return {_normal(day), _normal(day) + "s"} if day else set()
+
+
 def _tidy_units(data: dict) -> dict:
     """Maps a loosely worded unit ("years", "patient", "%") onto the allowed ones. Never guesses a count."""
     unit = data.get("unit")
@@ -80,14 +92,14 @@ def _tidy_units(data: dict) -> dict:
         word = _normal(unit)
         if word in UNITS:
             data["unit"] = word
-        elif word in UNIT_ALIASES:
-            data["unit"] = UNIT_ALIASES[word]
+        elif word in UNIT_ALIASES or word in _day_unit_words():
+            data["unit"] = UNIT_ALIASES.get(word, "days")
         elif any(token in MEASURE_TOKENS for token in re.split(r"[_/]+", word)):
             data["unit"] = "value"
     denominator = data.get("denominator")
     if isinstance(denominator, str) and denominator not in DENOMINATORS:
         word = _normal(denominator)
-        mapped = word if word in DENOMINATORS else UNIT_ALIASES.get(word)
+        mapped = word if word in DENOMINATORS else UNIT_ALIASES.get(word) or ("days" if word in _day_unit_words() else None)
         if mapped in DENOMINATORS:
             data["denominator"] = mapped
     return data

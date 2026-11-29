@@ -13,7 +13,10 @@ from sqlglot import exp
 from sqlglot.optimizer.qualify import qualify
 
 from forge.contracts import RunResult
-from forge.prep import ID_COLUMNS
+try:
+    from core.dataset_roles import identifier_columns
+except ImportError:  # pragma: no cover - run without backend/ on the path
+    from backend.core.dataset_roles import identifier_columns
 
 TABLE_NAME = "icu_patient_days"
 MAX_SQL_LENGTH = 20_000
@@ -45,8 +48,16 @@ def _root_selects(query: exp.Expr) -> list[exp.Select]:
     return []
 
 
-def validate_sql(sql: str, columns: list[str] | pd.Index, visualization: bool = False) -> tuple[exp.Expr, list[str]]:
-    """Parse one read-only query, constrain its data sources, and return used columns."""
+def validate_sql(
+    sql: str, columns: list[str] | pd.Index, visualization: bool = False, identifiers: set[str] | None = None,
+) -> tuple[exp.Expr, list[str]]:
+    """Parse one read-only query, constrain its data sources, and return used columns.
+
+    `identifiers` are the columns the data dictionary describes as identifying a patient, stay or admission (they may be
+    counted but never returned); a runner computes them with dataset_roles.identifier_columns."""
+    if identifiers is None:  # no dictionary at hand: the roles module reads the column names, its documented last resort
+        identifiers = identifier_columns(pd.DataFrame(columns=[str(c) for c in columns]), None)
+    id_columns = {str(name).casefold() for name in identifiers}
     if not isinstance(sql, str) or not sql.strip():
         raise UnsafeSQL("query is empty")
     if len(sql) > MAX_SQL_LENGTH:
@@ -100,7 +111,7 @@ def validate_sql(sql: str, columns: list[str] | pd.Index, visualization: bool = 
         for projection in select.expressions:
             id_columns = {
                 column.name.casefold() for column in projection.find_all(exp.Column)
-            } & {name.casefold() for name in ID_COLUMNS}
+            } & id_columns
             if id_columns and not any(isinstance(node, exp.Count) for node in projection.walk()):
                 raise UnsafeSQL("patient identifiers may only be used in counts")
 
@@ -110,7 +121,7 @@ def validate_sql(sql: str, columns: list[str] | pd.Index, visualization: bool = 
         if not any(isinstance(node, exp.AggFunc) for node in query.expressions for node in node.walk()):
             raise UnsafeSQL("visualization queries must return aggregated values")
         for column in query.find_all(exp.Column):
-            if column.name.casefold() in {name.casefold() for name in ID_COLUMNS}:
+            if column.name.casefold() in id_columns:
                 parent = column.parent
                 while parent is not None and not isinstance(parent, exp.Count):
                     parent = parent.parent
@@ -155,12 +166,14 @@ def _scalar(value):
 class SQLRunner:
     """Run generated SQL in a fresh in-memory DuckDB with external access disabled."""
 
-    def __init__(self, df: pd.DataFrame):
+    def __init__(self, df: pd.DataFrame, dictionary=None):
         self.df = df
+        # identifiers as the dictionary describes them (names alone only when the dataset has no dictionary at all)
+        self.identifiers = {str(name) for name in identifier_columns(df, dictionary)}
 
     def run(self, sql: str, timeout: float = 20.0, visualization: bool = False) -> tuple[RunResult, list[str]]:
         try:
-            _, used = validate_sql(sql, self.df.columns, visualization=visualization)
+            _, used = validate_sql(sql, self.df.columns, visualization=visualization, identifiers=self.identifiers)
         except UnsafeSQL as exc:
             return RunResult(ok=False, error=f"Unsafe SQL: {exc}"), []
 
@@ -195,7 +208,7 @@ class SQLRunner:
                     return RunResult(ok=False, error="Chart data must use unique x and y column names"), []
                 if len(names) == 3 and set(names) != {"x", "y", "color"}:
                     return RunResult(ok=False, error="Chart data has an unexpected column"), []
-                if any(name.casefold() in {item.casefold() for item in ID_COLUMNS} for name in names):
+                if any(name.casefold() in {item.casefold() for item in self.identifiers} for name in names):
                     return RunResult(ok=False, error="Patient identifiers cannot be chart data"), []
                 rows = cursor.fetchmany(MAX_RESULT_ROWS + 1)
                 if len(rows) > MAX_RESULT_ROWS:

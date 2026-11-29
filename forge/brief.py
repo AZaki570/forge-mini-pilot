@@ -2,21 +2,19 @@
 import pandas as pd
 
 from forge.notes import dataset_notes
-from forge.prep import ColumnInfo, ID_COLUMNS
+from forge.prep import ColumnInfo
 
-COUNTING_RULES = """COUNTING RULES
-- "How many patients" means count each patient once (nunique of patient_id, or group by patient_id first).
-- Only count rows when the question is explicitly about days or patient-days.
-- Patient-level averages and percentages: deduplicate by patient_id first. Visit-level ones (outcomes, length of stay): deduplicate by icu_visit_id. Never average repeated rows.
-- "At any point" / "ever" means any day of the stay. "On day N" means icu_day == N.
-- Blank values mean the test was not drawn. Never fill them with 0. Pandas mean/median skip them; state how many were excluded if it matters.
-- "How many ICU stays" means count distinct icu_visit_id. A patient readmitted to the ICU has several stays.
-- Per-group count (n_column) in a table of means, medians or percents: the number of units (patients, ICU stays or days, matching the answer's unit) in that group that have a recorded value for the measure.
+try:  # the backend is on the path in the app and in the tests
+    from core.dataset_roles import identifier_columns, roles_for
+except ImportError:  # pragma: no cover
+    from backend.core.dataset_roles import identifier_columns, roles_for
+
+# The rules that name no column (shared by every dataset).
+_TAIL_RULES = """- Per-group count (n_column) in a table of means, medians or percents: the number of units (patients, ICU stays or days, matching the answer's unit) in that group that have a recorded value for the measure.
 - Age or value bands are labelled low-high, for example 18-29 and 30-49, and 65+ for an open-ended top band.
 - "Which group has the most / least ...": answer with the group's label as a single value (unit "text").
 - If the question can mean two different things, set question_is_ambiguous true and list the meanings instead of guessing.
 """
-
 
 # Used when the data has no patient identifier column: the ICU rules above refer to columns it does not have.
 GENERIC_COUNTING_RULES = """COUNTING RULES
@@ -28,14 +26,38 @@ GENERIC_COUNTING_RULES = """COUNTING RULES
 - If the question can mean two different things, set question_is_ambiguous true and list the meanings instead of guessing.
 """
 
-PATIENT_ID = "patient_id"
+def counting_rules(entity: str, stay: str | None, day: str | None) -> str:
+    """The counting rules for a dataset whose patient identifier, ICU stay identifier and day index are `entity`, `stay`, `day`
+    (named by the dictionary; a role the dictionary does not name drops the rule that needs it)."""
+    lines = [
+        "COUNTING RULES",
+        f'- "How many patients" means count each patient once (nunique of {entity}, or group by {entity} first).',
+        "- Only count rows when the question is explicitly about days or patient-days.",
+    ]
+    if stay:
+        lines.append(f"- Patient-level averages and percentages: deduplicate by {entity} first. Visit-level ones (outcomes, length of stay): "
+                     f"deduplicate by {stay}. Never average repeated rows.")
+    else:
+        lines.append(f"- Patient-level averages and percentages: deduplicate by {entity} first. Never average repeated rows.")
+    lines.append('- "At any point" / "ever" means any day of the stay.' + (f' "On day N" means {day} == N.' if day else ""))
+    lines.append("- Blank values mean the test was not drawn. Never fill them with 0. Pandas mean/median skip them; state how many were excluded if it matters.")
+    if stay:
+        lines.append(f'- "How many ICU stays" means count distinct {stay}. A patient readmitted to the ICU has several stays.')
+    lines += _TAIL_RULES.splitlines()
+    return "\n".join(lines) + "\n"
 
 
-def _has_patients(df: pd.DataFrame) -> bool:
-    return PATIENT_ID in df.columns
+# A template for documentation and tests: the same rules with placeholders in place of the dataset's own columns.
+COUNTING_RULES = counting_rules("<patient id column>", "<stay id column>", "<day column>")
+
+
+def _has_patients(entity: str | None) -> bool:
+    return entity is not None
 
 
 def build_brief(df: pd.DataFrame, columns: dict[str, ColumnInfo]) -> str:
+    roles = roles_for(df, columns)  # what the dictionary says identifies a patient, a stay and the day
+    entity, stay, day = roles["entity"], roles["stay"], roles["day"]
     column_lines = []
     for name, info in columns.items():
         if name not in df.columns:
@@ -45,47 +67,53 @@ def build_brief(df: pd.DataFrame, columns: dict[str, ColumnInfo]) -> str:
         column_lines.append(
             f"- {name} [{info.level}, {info.dtype}] {detail}. {info.description} (missing: {missing_pct}%)"
         )
-    if _has_patients(df):
+    if _has_patients(entity):
         size = (
-            f"DATASET SIZE: {len(df)} rows, {df[PATIENT_ID].nunique()} patients "
-            f"(so a patient count can never exceed {df[PATIENT_ID].nunique()} "
+            f"DATASET SIZE: {len(df)} rows, {df[entity].nunique()} patients "
+            f"(so a patient count can never exceed {df[entity].nunique()} "
             f"and a day count can never exceed {len(df)})."
         )
-        base_rules = COUNTING_RULES
+        base_rules = counting_rules(entity, stay, day)
     else:
         size = f"DATASET SIZE: {len(df)} rows (no patient identifier column was found)."
         base_rules = GENERIC_COUNTING_RULES
-    rules = base_rules.replace("COUNTING RULES\n", f"COUNTING RULES\n{_grain_rule(df, columns)}\n", 1)
-    groups = level_groups({name: info for name, info in columns.items() if name in df.columns})
-    levels = "" if not _has_patients(df) else (
-        "PATIENT-LEVEL COLUMNS (same on every row of a patient; deduplicate by patient_id before averaging): "
-        + ", ".join(groups["patient"])
-        + "\nVISIT-LEVEL COLUMNS (same on every row of an ICU stay; deduplicate by icu_visit_id before averaging): "
-        + ", ".join(groups["visit"])
-        + "\nDAY-LEVEL COLUMNS (one value per ICU day): " + ", ".join(groups["day"])
-    )
+    rules = base_rules.replace("COUNTING RULES\n", f"COUNTING RULES\n{_grain_rule(df, columns, entity)}\n", 1)
+    ids = identifier_columns(df, columns)
+    groups = level_groups({name: info for name, info in columns.items() if name in df.columns}, ids)
+    if not _has_patients(entity):
+        levels = ""
+    else:
+        levels = ("PATIENT-LEVEL COLUMNS (same on every row of a patient; deduplicate by " + entity + " before averaging): "
+                  + ", ".join(groups["patient"]))
+        if stay:
+            levels += ("\nVISIT-LEVEL COLUMNS (same on every row of an ICU stay; deduplicate by " + stay + " before averaging): "
+                       + ", ".join(groups["visit"]))
+        levels += "\nDAY-LEVEL COLUMNS (one value per ICU day): " + ", ".join(groups["day"])
     notes = dataset_notes()
     notes_block = f"\n\nDATASET NOTES (background written by the study team)\n{notes}" if notes else ""
     return f"{size}\n\n{rules}\n{levels}\n\nCOLUMNS\n" + "\n".join(column_lines) + notes_block
 
 
-def level_groups(columns: dict[str, ColumnInfo]) -> dict[str, list[str]]:
-    """Columns by dictionary level, ID columns left out: "patient" (one value per patient),
-    "visit" (one value per ICU stay; a readmitted patient has several) and "day"."""
+def level_groups(columns: dict[str, ColumnInfo], ids: set[str] | None = None) -> dict[str, list[str]]:
+    """Columns by the level the dictionary states, identifier columns left out: "patient" (one value per patient),
+    "visit" (one value per ICU stay; a readmitted patient has several) and "day". A level the dictionary does not state
+    puts the column in no group."""
     groups = {"patient": [], "visit": [], "day": []}
+    ids = ids if ids is not None else set()
     for name, info in columns.items():
         level = info.level.lower()
-        if level in groups and name not in ID_COLUMNS:
+        if level in groups and name not in ids:
             groups[level].append(name)
     return {level: sorted(names) for level, names in groups.items()}
 
 
-def _grain_rule(df: pd.DataFrame, columns: dict[str, ColumnInfo]) -> str:
-    """What one row is, computed from the data rather than assumed."""
+def _grain_rule(df: pd.DataFrame, columns: dict[str, ColumnInfo], entity: str | None) -> str:
+    """What one row is: the dataset's rows against the patients the dictionary identifies, and whether the dictionary states a
+    Day level."""
     rows = len(df)
-    if not _has_patients(df):
+    if not _has_patients(entity):
         return f"- This table has {rows} rows. With no patient identifier column, each row is one record."
-    patients = df[PATIENT_ID].nunique()
+    patients = df[entity].nunique()
     if rows == patients:
         return f"- This table has {rows} rows for {patients} patients. Each row is ONE patient."
     day_level = any(info.level.lower() == "day" for info in columns.values())
@@ -97,13 +125,15 @@ def _grain_rule(df: pd.DataFrame, columns: dict[str, ColumnInfo]) -> str:
 
 def dataset_facts(df: pd.DataFrame, columns: dict[str, ColumnInfo]) -> dict:
     """Numbers the referee uses for sanity checks."""
+    roles = roles_for(df, columns)
+    entity, stay = roles["entity"], roles["stay"]
     return {
         "n_rows": len(df),
         # Without those identifiers, a patient or stay count can be no larger than the number of rows.
-        "n_patients": int(df[PATIENT_ID].nunique()) if _has_patients(df) else len(df),
-        "n_stays": int(df["icu_visit_id"].nunique()) if "icu_visit_id" in df.columns else len(df),
+        "n_patients": int(df[entity].nunique()) if _has_patients(entity) else len(df),
+        "n_stays": int(df[stay].nunique()) if stay else len(df),
         "ranges": {name: info.valid_range for name, info in columns.items() if info.valid_range},
         "all_columns": list(df.columns),
-        "id_columns": ID_COLUMNS,
+        "id_columns": identifier_columns(df, columns),
         "blank_columns": {name for name in df.columns if df[name].isna().all()},
     }

@@ -4,13 +4,17 @@ Both sides declare their key columns and count column. Groups must match, the co
 group must match exactly, and every value must agree within the referee's tolerance.
 Feedback names the kind of problem only, never a group name or a value.
 """
+import re
+
 from forge.contracts import Attempt, Scalar, Table, Verdict
 
 FEEDBACK = {
     "shape": "The two independent checks gave different kinds of answer. Follow the answer shape asked for, "
              "and declare key_columns and n_column.",
-    "groups": "The two independent checks found different groups. Check filters, how blanks are grouped, "
-              "and the band labels in the COUNTING RULES.",
+    "groups": "The two independent checks returned different groups: one included groups the other left out, which "
+              "usually means a filter or cohort condition was applied by only one of them. Re-read the question for "
+              "every condition that restricts which patients or days belong in the table and apply each one once, to "
+              "every measure. Also check how blanks are grouped and the band labels in the COUNTING RULES.",
     "counts": "The two independent checks counted a different number of units in at least one group. "
               "Re-read the rule for the per-group count in the COUNTING RULES.",
     "values": "The two independent checks got different results for at least one group. "
@@ -33,6 +37,27 @@ def _key(value: Scalar | None) -> str:
     return text[:-len("t00:00:00")] if text.endswith("t00:00:00") else text  # 2025-07-02 == 2025-07-02T00:00:00
 
 
+_NUMBER = r"(\d+(?:\.\d+)?)"
+_OPEN_TOP = (r"\+|plus|or more|or older|or above|or over|or greater|or higher|or elder|and over|and above|and older|"
+             r"and more|and up|and upwards|or up")
+_UNIT_WORDS = r"(?:days?|years?|yrs?|yr|y/o|yo|years old|year olds?)"
+
+
+def _canonical_label(text: str) -> str:
+    """One spelling for the ways a band or category label is written, used ONLY to match group labels between the
+    two tables ("6+ days" == "6 or more days", "40-64" == "40 to 64", "65+" == "65 or older", "<40" == "under 40").
+    It never touches numeric values and is never shown to the user."""
+    label = re.sub(r"\s+", " ", text.strip().lower())
+    label = re.sub(r"[\u2010-\u2015\u2212]", "-", label)  # hyphen, en and em dashes, minus
+    label = re.sub(rf"{_NUMBER}\s*(?:to|through|thru)\s*{_NUMBER}", r"\1-\2", label)
+    label = re.sub(rf"{_NUMBER}\s*-\s*{_NUMBER}", r"\1-\2", label)
+    label = re.sub(rf"{_NUMBER}\s*(?:{_OPEN_TOP})", r"\1+", label)
+    label = re.sub(rf"(?:at least|no less than|not less than|>=|\u2265|=>)\s*{_NUMBER}", r"\1+", label)
+    label = re.sub(rf"(?:under|less than|below|fewer than|younger than|<)\s*{_NUMBER}", r"<\1", label)
+    label = re.sub(rf"(?<=[\d+])\s*{_UNIT_WORDS}\b", "", label)  # "6+ days" -> "6+", "<40 years" -> "<40"
+    return re.sub(r"\s+", " ", label).strip()
+
+
 def _by_name(writer_names: list[str], checker_names: list[str]) -> list[str]:
     """Checker columns in the writer's order when both sides use the same names; otherwise as given."""
     lookup = {name.strip().lower(): name for name in checker_names}
@@ -41,27 +66,78 @@ def _by_name(writer_names: list[str], checker_names: list[str]) -> list[str]:
     return [lookup[name.strip().lower()] for name in writer_names]
 
 
+def _squash(name: str) -> str:
+    return "".join(ch for ch in name.lower() if ch.isalnum())
+
+
+def _resolve(name: str, columns: list[str], taken: set[str]) -> str | None:
+    """The real column a declared name points at: exact, then ignoring case, spaces and underscores, then the one
+    column whose name contains it (or is contained in it). None when nothing fits or several do. Models often declare
+    a column loosely ("count" for `patient_count`), and that is a naming slip, not a different answer."""
+    if name in columns and name not in taken:
+        return name
+    wanted = _squash(name)
+    free = [c for c in columns if c not in taken]
+    for match in (
+        [c for c in free if _squash(c) == wanted],
+        # Containment only counts for names of three or more letters, so a column called "n" never matches by accident.
+        [c for c in free if len(wanted) >= 3 and len(_squash(c)) >= 3 and (wanted in _squash(c) or _squash(c) in wanted)],
+    ):
+        if len(match) == 1:
+            return match[0]
+    return None
+
+
 def _layout(attempt: Attempt) -> tuple[list[str], str | None, list[str]]:
-    """Key columns, count column and value columns of one side's table."""
+    """Key columns, count column and value columns of one side's table, with declared names matched leniently."""
     table: Table = attempt.run.answer
-    keys, n_column = attempt.reply.key_columns, attempt.reply.n_column
-    for name in [*keys, *([n_column] if n_column else [])]:
-        if name not in table.columns:
-            raise _Problem("shape", f"the {attempt.agent} declared column {name!r}, which is not in its table")
-    values = [name for name in table.columns if name not in keys and name != n_column]
+    columns = list(table.columns)
+    taken: set[str] = set()
+    keys: list[str] = []
+    for declared in attempt.reply.key_columns:
+        found = _resolve(declared, columns, taken)
+        if found is None:
+            raise _Problem("shape", f"the {attempt.agent} declared grouping column {declared!r}, which is not in its table")
+        keys.append(found)
+        taken.add(found)
+    n_column = None
+    if attempt.reply.n_column:
+        n_column = _resolve(attempt.reply.n_column, columns, taken)  # an unmatched count name is just ignored
+        if n_column:
+            taken.add(n_column)
+    values = [name for name in columns if name not in keys and name != n_column]
     if not keys and len(table.rows) != 1:
         raise _Problem("shape", f"the {attempt.agent}'s table has several rows but no key columns")
     return keys, n_column, values
 
 
-def _rows_by_group(attempt: Attempt, keys: list[str]) -> dict[tuple, dict]:
+def _rows_by_group(attempt: Attempt, keys: list[str], canonical: bool = False) -> dict[tuple, dict]:
     grouped = {}
     for row in attempt.run.answer.rows:
         group = tuple(_key(row.get(name)) for name in keys)
+        if canonical:
+            group = tuple(_canonical_label(part) for part in group)
         if group in grouped:
             raise _Problem("groups", f"the {attempt.agent}'s table repeats group {group}")
         grouped[group] = row
     return grouped
+
+
+def _group_rows(writer: Attempt, checker: Attempt, w_keys: list[str], c_keys: list[str]) -> tuple[dict, dict]:
+    """Each side's rows by group. Labels are compared exactly. Only when that leaves the two sets of groups different
+    are the labels compared in their canonical spelling, and the canonical form is used only if it makes the two sets
+    equal without merging any two different labels on a side (a merge could hide a real disagreement)."""
+    w_rows, c_rows = _rows_by_group(writer, w_keys), _rows_by_group(checker, c_keys)
+    if set(w_rows) == set(c_rows):
+        return w_rows, c_rows
+    try:
+        w_canon = _rows_by_group(writer, w_keys, canonical=True)
+        c_canon = _rows_by_group(checker, c_keys, canonical=True)
+    except _Problem:  # two labels on one side became the same: keep the exact comparison
+        return w_rows, c_rows
+    if len(w_canon) == len(w_rows) and len(c_canon) == len(c_rows) and set(w_canon) == set(c_canon):
+        return w_canon, c_canon
+    return w_rows, c_rows
 
 
 def _same_count(a: Scalar | None, b: Scalar | None) -> bool:
@@ -73,7 +149,7 @@ def _same_count(a: Scalar | None, b: Scalar | None) -> bool:
         return False
 
 
-def _cell_problem(value: Scalar | None, unit: str, attempt: Attempt, facts: dict) -> str | None:
+def _cell_problem(value: Scalar | None, unit: str, attempt: Attempt, facts: dict, check_range: bool = True) -> str | None:
     from forge.referee import _is_count, _is_number  # shared number rules
 
     if value is None:
@@ -92,7 +168,7 @@ def _cell_problem(value: Scalar | None, unit: str, attempt: Attempt, facts: dict
         if not _is_number(value):
             return "expected a number"
         ranged = [c for c in attempt.columns_in_code if c not in facts["id_columns"] and c in facts["ranges"]]
-        if len(ranged) == 1:
+        if check_range and len(ranged) == 1:
             low, high = facts["ranges"][ranged[0]]
             if not low <= value <= high:
                 return f"a value is outside the valid range of {ranged[0]} ({low:g} to {high:g})"
@@ -109,13 +185,16 @@ def _check(writer: Attempt, checker: Attempt, facts: dict) -> None:
         raise _Problem("shape", "the tables are grouped by a different number of columns")
     if (w_n is None) != (c_n is None):
         raise _Problem("shape", "only one table has a per-group count")
-    w_rows, c_rows = _rows_by_group(writer, w_keys), _rows_by_group(checker, c_keys)
+    w_rows, c_rows = _group_rows(writer, checker, w_keys, c_keys)
     if set(w_rows) != set(c_rows):
         only_writer = sorted(set(w_rows) - set(c_rows))
         only_checker = sorted(set(c_rows) - set(w_rows))
         raise _Problem("groups", f"groups only the writer has: {only_writer}; only the checker has: {only_checker}")
 
     unit = writer.reply.unit
+    # One declared unit describes a one-measure table. With several measures (for example a count, a rate and an
+    # average side by side) each column is checked and compared as a plain number.
+    cell_unit = unit if len(w_values) <= 1 else "value"
     blank = sorted(set(writer.columns_in_code) & facts.get("blank_columns", set()))
     if blank:
         raise _Problem("sanity", f"column {', '.join(blank)} has no recorded values")
@@ -129,7 +208,11 @@ def _check(writer: Attempt, checker: Attempt, facts: dict) -> None:
             if problem:
                 raise _Problem("sanity", f"group {group}, {w_n}: {problem}")
         for w_name in w_values:
-            problem = _cell_problem(w_row.get(w_name), unit, writer, facts)
+            cell = w_row.get(w_name)
+            if cell_unit == "value" and unit != "value" and isinstance(cell, str):
+                continue  # a label column among several measures: nothing to range-check
+            # With several measures the one documented range cannot say which column it belongs to.
+            problem = _cell_problem(cell, cell_unit, writer, facts, check_range=len(w_values) <= 1)
             if problem:
                 raise _Problem("sanity", f"group {group}, {w_name}: {problem}")
 
@@ -138,7 +221,7 @@ def _check(writer: Attempt, checker: Attempt, facts: dict) -> None:
             w_value, c_value = w_rows[group].get(w_name), c_rows[group].get(c_name)
             if (w_value is None) != (c_value is None):
                 return False
-            if w_value is not None and not _answers_agree(w_value, c_value, unit):
+            if w_value is not None and not _answers_agree(w_value, c_value, cell_unit):
                 return False
         return True
 
@@ -166,3 +249,25 @@ def compare_tables(writer: Attempt, checker: Attempt, facts: dict) -> Verdict | 
         return Verdict(status="retry", category=problem.category, reason=prefix + problem.detail + ".",
                        feedback=FEEDBACK[problem.category])
     return None
+
+
+def group_set_verdict(writer: Attempt, checker: Attempt) -> Verdict | None:
+    """A retry Verdict when the two tables list different sets of groups and the difference is structural: a
+    different number of groups, or one set strictly inside the other. That points at a filter only one side applied
+    and is more useful than the unit or value messages, so the referee asks before comparing units. None when the
+    tables cannot be laid out or the groups match. The reason names counts only, never a label."""
+    try:
+        w_keys, _, _ = _layout(writer)
+        c_keys, _, _ = _layout(checker)
+        if not w_keys or len(w_keys) != len(c_keys):
+            return None
+        w_rows, c_rows = _group_rows(writer, checker, w_keys, _by_name(w_keys, c_keys))
+    except _Problem:
+        return None
+    w_set, c_set = set(w_rows), set(c_rows)
+    if w_set == c_set or not (len(w_set) != len(c_set) or w_set < c_set or c_set < w_set):
+        return None
+    return Verdict(status="retry", category="groups",
+                   reason=f"The two methods returned different groups: the writer has {len(w_set)} and the checker "
+                          f"has {len(c_set)}; one included groups the other left out.",
+                   feedback=FEEDBACK["groups"])

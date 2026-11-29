@@ -40,6 +40,12 @@ def _azure_settings() -> dict[str, str]:
 
 
 def call_llm(system_prompt: str, user_prompt: str) -> str:
+    try:  # the per-question model-call budget lives in the backend; scripts that run without it are not limited
+        from core import call_budget
+    except ImportError:
+        call_budget = None
+    if call_budget is not None:
+        call_budget.spend()
     provider = os.getenv("PROVIDER", "openai").lower()
     model = os.getenv("MODEL")
 

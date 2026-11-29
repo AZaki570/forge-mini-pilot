@@ -11,9 +11,15 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
+try:  # the backend is on the path in the app and in the tests
+    from core.dictionary_import import stated_level, stated_type
+except ImportError:  # pragma: no cover
+    from backend.core.dictionary_import import stated_level, stated_type
+
 SENTINELS = (999, -999, 9999, -9999, 99999)
 NUMERIC_TYPES = {"integer", "numeric"}
-ID_COLUMNS = {"patient_id", "icu_visit_id"}
+# The identifier columns of a dataset are what its dictionary describes as identifiers: use
+# dataset_roles.identifier_columns(frame, dictionary) (nothing is hard-coded here).
 # Outliers: only for numeric columns with no dictionary range, enough values, and no negatives. Lab and output
 # values are skewed, so the fence is on a log scale and only on the high side: entry errors (an extra zero,
 # wrong units) are too high, while very low values are often real in ICU patients.
@@ -43,14 +49,17 @@ class Issue:
 
 
 def parse_dictionary(dictionary: pd.DataFrame) -> dict[str, ColumnInfo]:
+    """The dictionary's columns in the canonical vocabulary. Levels and types are the dictionary's own words translated
+    (`static` -> Patient, `binary flag` -> binary); a level or type it does not state stays as written / Unspecified."""
     columns: dict[str, ColumnInfo] = {}
     for _, row in dictionary.iterrows():
+        description = str(row.get("description", "") if "description" in row else "")
         info = ColumnInfo(
             name=str(row["variable"]),
-            level=str(row["level"]),
-            dtype=str(row["type"]),
-            units_or_values=str(row["units_or_values"]),
-            description=str(row["description"]),
+            level=stated_level(row.get("level", ""), description) or "Unspecified",
+            dtype=stated_type(row.get("type", ""), description) or str(row.get("type", "")),
+            units_or_values=str(row.get("units_or_values", "")),
+            description=description,
         )
         if info.dtype in NUMERIC_TYPES:
             match = RANGE_PATTERN.search(info.units_or_values)
@@ -68,7 +77,7 @@ def parse_dictionary(dictionary: pd.DataFrame) -> dict[str, ColumnInfo]:
 
 def _outlier_issue(name: str, numeric: pd.Series) -> Issue | None:
     values = numeric.dropna()
-    if len(values) < OUTLIER_MIN_VALUES or values.nunique() < 5 or (values < 0).any():
+    if len(values) < OUTLIER_MIN_VALUES or values.nunique() < 5 or (values < 0).any():  # statistics, not meaning
         return None
     logged = np.log1p(values)
     q1, q3 = logged.quantile(0.25), logged.quantile(0.75)
