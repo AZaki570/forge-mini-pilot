@@ -4,11 +4,14 @@ Usage (from backend/):  PYTHONPATH=.. python -m verification.weekly_summary [--d
 """
 import argparse
 import json
+import os
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-QUESTION_LOG = Path(__file__).resolve().parents[1] / "question_log.jsonl"
+DEFAULT_QUESTION_LOG = Path(__file__).resolve().parents[1] / "question_log.jsonl"
+# SECUREQUERY_QUESTION_LOG points a test or scratch server at its own file, so it never touches the real history.
+QUESTION_LOG = Path(os.environ["SECUREQUERY_QUESTION_LOG"]).expanduser() if os.environ.get("SECUREQUERY_QUESTION_LOG", "").strip() else DEFAULT_QUESTION_LOG
 
 
 def _outcome(line: dict) -> str:
@@ -18,6 +21,7 @@ def _outcome(line: dict) -> str:
 
 
 def summarize(path: Path, since: datetime) -> dict:
+    """Count questions in the log since a date: totals, outcome counts and the 10 most asked questions."""
     lines = []
     if path.exists():
         for raw in path.read_text().splitlines():
@@ -33,6 +37,7 @@ def summarize(path: Path, since: datetime) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """CLI entry point: prints the summary for the last `--days` days."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--days", type=int, default=7)
     args = parser.parse_args(argv)

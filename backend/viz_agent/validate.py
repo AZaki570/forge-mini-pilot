@@ -27,12 +27,6 @@ CHART_PRESENTATION_TYPES = frozenset(
 )
 
 
-def _coerce_presentation_dict(raw: Any) -> dict[str, Any]:
-    if hasattr(raw, "model_dump"):
-        return raw.model_dump()
-    return dict(raw) if isinstance(raw, dict) else {}
-
-
 def _finite_number(value: Any) -> float | None:
     if isinstance(value, bool) or value is None:
         return None

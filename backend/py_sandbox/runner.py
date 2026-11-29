@@ -88,10 +88,12 @@ class _Failed(Exception):
 
 
 def python_sandbox_enabled() -> bool:
+    """True unless the feature flag (FLAG_ENV) is set to 0, false, no, off or disabled; on by default."""
     return os.environ.get(FLAG_ENV, "1").strip().lower() not in {"0", "false", "no", "off", "disabled"}
 
 
 def sandbox_info() -> dict[str, Any]:
+    """What the client may show about the sandbox: whether it is on, the allowed modules and provided names, and the limits."""
     return {
         "enabled": python_sandbox_enabled(),
         "allowed_modules": list(ALLOWED_MODULES),

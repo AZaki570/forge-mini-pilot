@@ -14,6 +14,7 @@ from typing import Callable, Iterable
 
 import pandas as pd
 
+from core import call_budget
 from forge.agents import _tidy_units
 from forge.contracts import AgentReply, Attempt, RunResult, Table
 from llm_checker import CheckerResult, check_question
@@ -38,14 +39,103 @@ class LlmSqlChecker:
     model: ModelCall
 
 
+# Marks a model call that asks for the structured form (query_spec.Spec) instead of SQL.
+SPEC_MARK = "[structured reading] "
+
+
+def _json_safe(value):
+    if value is None or isinstance(value, (str, bool, int)):
+        return value
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    return None if number != number else (int(number) if number.is_integer() and abs(number) < 1e15 and isinstance(value, int) else number)
+
+
+def spec_check_result(question: str, frame: pd.DataFrame, model: ModelCall, *, feedback=None,
+                      conversation_history=None, scope_note=None):
+    """The checker's first route for a long cohort question: read it as the structured form and compute it in pandas.
+
+    Independent of the SQL agent twice over: the form is read again from the question with different wording, and the
+    numbers come from pandas, not from the SQL compiler. Returns None whenever the question does not fit, so the free
+    SQL checker runs as before. A retry round, a follow-up and a patient scope never use this route."""
+    if os.getenv("SECUREQUERY_CHECKER_SPEC", "on").strip().lower() in {"off", "0", "false", "no"}:
+        return None
+    if feedback or conversation_history or scope_note:
+        return None
+    from llm_checker.agent import Candidate, CheckerResult
+    from question.query_spec import (
+        DoesNotFit, Spec, apply_question_hints, compile_spec, model_gave_up, spec_prompt, unsupported_question, use_spec_columns,
+    )
+    from question.query_spec_pandas import run_spec_pandas
+    from question.understanding import needs_understanding
+
+    if not needs_understanding(question) or unsupported_question(question):
+        return None
+    from sql_agent.config import logger
+    from sql_agent.pydantic_warm import retry_after_build_race
+
+    spec = None
+    try:
+        # The marker goes LAST so everything before it is identical to the SQL agent's request and shares its cache.
+        system = spec_prompt(frame, question) + "\n" + SPEC_MARK + "Read the question on your own, as a second reader."
+        memo = call_budget.memo()
+        asked = ("checker_form", system, question)
+        with use_spec_columns(frame.columns, question):  # the model call pins the form's column names to this dataset
+            # The same request twice in one question (a rerun for the answer's shape) is answered from the first reply.
+            reply = memo.get(asked) or retry_after_build_race(lambda: model(system, question))
+        memo[asked] = reply
+        spec = Spec.model_validate_json(reply)
+        if model_gave_up(spec, question):
+            logger.info("SPEC | checker: the model said the form cannot express this question")
+            return None
+        spec = apply_question_hints(spec, question, frame)
+        compiled = compile_spec(spec, frame)
+        table = run_spec_pandas(spec, frame)
+        from sql_agent.agent import compiled_form_line
+
+        logger.info("%s", compiled_form_line(spec).replace("SPEC | compiled", "SPEC | checker compiled", 1))
+    except (DoesNotFit, ValueError, KeyError, TypeError) as exc:
+        # The form holds only column names, operators and numbers from the question: safe to log, and the only way to
+        # trace a refusal to the condition that caused it.
+        form = "<none>"
+        if spec is not None:
+            try:
+                form = spec.model_dump_json(exclude_defaults=True)
+            except Exception:
+                form = "<unavailable>"
+        logger.info("SPEC | checker form does not fit: %s: %s | form=%s", type(exc).__name__, exc, form)
+        return None
+    records = [{name: _json_safe(value) for name, value in row.items()} for row in table.to_dict("records")]
+    candidate = Candidate(
+        analysis="Read the question as a structured form and computed it with pandas.",
+        status="candidate", sql="-- computed with pandas from the structured reading of the question",
+        grain="patient", unit=compiled.counted_by, key_columns=compiled.key_columns, n_column=compiled.n_column,
+        assumptions=compiled.assumptions,
+    )
+    execution = {"status": "success", "columns": list(table.columns), "rows": records, "row_count": len(records),
+                 "truncated": False}
+    return CheckerResult(status="completed", attempts=1, candidate=candidate, execution=execution, diagnostics=[])
+
+
 def app_model_call(model_provider: str) -> ModelCall:
     """A (system, user) -> JSON text call on the model provider selected in the app."""
     from llm_checker.agent import Candidate, GENERATE, SelfReview
-    from sql_agent.agent import create_chat_model
+    from sql_agent.agent import capped_model, create_chat_model
+    from question.understanding import UNDERSTAND_SYSTEM
 
     def call(system: str, user: str) -> str:
+        if SPEC_MARK in system:  # the question read as the small structured form
+            from question.query_spec import Spec, spec_schema
+
+            reply = capped_model(model_provider).with_structured_output(spec_schema()).invoke([("system", system), ("user", user)])
+            return (reply if isinstance(reply, Spec) else Spec.model_validate(reply)).model_dump_json()
+        if system == UNDERSTAND_SYSTEM:  # a plain-text reading of the question, not a structured reply
+            reply = create_chat_model(model_provider).invoke([("system", system), ("user", user)])
+            return str(getattr(reply, "content", reply) or "")
         schema = Candidate if system == GENERATE else SelfReview
-        reply = create_chat_model(model_provider).with_structured_output(schema).invoke(
+        reply = capped_model(model_provider).with_structured_output(schema).invoke(
             [("system", system), ("user", user)]
         )
         return (reply if isinstance(reply, schema) else schema.model_validate(reply)).model_dump_json()
@@ -54,6 +144,7 @@ def app_model_call(model_provider: str) -> ModelCall:
 
 
 def make_llm_sql_checker(model_provider: str) -> LlmSqlChecker:
+    """Builds the SQL checker. With CHECKER_PROVIDER set it uses that separately configured model (own endpoint and key); otherwise the app's own model."""
     if os.getenv("CHECKER_PROVIDER", "").strip():
         # A separately configured checker model (its own provider, endpoint and key).
         from llm_checker.provider import configure_model
@@ -123,6 +214,20 @@ def result_to_attempt(result: CheckerResult, question: str, known_columns: Itera
     return final_to_attempt(final, known_columns).model_copy(update={"agent": "checker"})
 
 
+def drop_unmatched_count(writer: Attempt, checker: Attempt) -> Attempt:
+    """The mirror of match_to_checker: when the checker returned a per-group count column and the writer did not,
+    drop it from the checker's table so the two are compared on the same terms."""
+    reply = checker.reply
+    if not (reply.n_column and not writer.reply.n_column and isinstance(checker.run.answer, Table)):
+        return checker
+    keep = [name for name in checker.run.answer.columns if name != reply.n_column]
+    table = Table(columns=keep, rows=[{k: row.get(k) for k in keep} for row in checker.run.answer.rows])
+    return checker.model_copy(update={
+        "run": checker.run.model_copy(update={"answer": table}),
+        "reply": reply.model_copy(update={"n_column": None}),
+    })
+
+
 def match_to_checker(writer: Attempt, checker: Attempt) -> Attempt:
     """The SQL checker declares no per-group count column or percent denominator. When the writer does, drop them
     from the comparison so the two sides are compared on the same terms (groups and values still must agree)."""
@@ -145,14 +250,22 @@ def checker_attempt(
     conversation_history: list[dict[str, str]] | None = None,
     scope_note: str | None = None,
 ) -> Attempt:
+    """Run the independent checker and return its Attempt. A broken checker or an exhausted call budget gives a failed Attempt (a failed round), never an exception. `shape` asks for the writer's answer shape (scalar/table) when known."""
     try:
         asked = f"{question}\n\n{SHAPE_LINES[shape]}" if shape in SHAPE_LINES else question
         with use_dataset(frame, dictionary):
-            result = check_question(
+            result = spec_check_result(
+                question, frame, checker.model, feedback=feedback,
+                conversation_history=conversation_history, scope_note=scope_note,
+            ) if shape is None or shape in SHAPE_LINES else None
+            result = result or check_question(
                 asked, checker.model, max_attempts=_attempts(), feedback=feedback,
                 conversation_history=conversation_history, scope_note=scope_note,
                 review_first=os.getenv("SECUREQUERY_CHECKER_REVIEW", "retry").strip().lower() == "always",
+                understand=True,
             )
         return result_to_attempt(result, question, frame.columns)
+    except call_budget.BudgetExceeded:
+        return _failed(call_budget.BUDGET_MESSAGE)
     except Exception as exc:  # a broken checker is a failed round, never a crash
-        return _failed(f"it failed ({type(exc).__name__}).")
+        return _failed(getattr(exc, "user_message", None) or f"it failed ({type(exc).__name__}).")

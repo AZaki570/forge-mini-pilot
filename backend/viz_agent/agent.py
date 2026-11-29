@@ -19,13 +19,14 @@ from sql_agent.agent import create_chat_model
 from sql_agent.config import logger
 from sql_agent.state import FinalResult, Presentation
 
-from .profile import build_profile, is_simple_shape
+from .profile import build_profile, is_simple_shape, is_small_summary
+from .usefulness import chart_carries_information, has_chartable_numbers
 from .state import VisualizationResponse
 from .codegen import build_scripts
 from .validate import CHART_PRESENTATION_TYPES, build_presentations
 
 PROMPT_PATH = Path(__file__).parent / "prompts" / "viz_agent.md"
-VIZ_MODEL_CALL_LIMIT = 3
+VIZ_MODEL_CALL_LIMIT = 2  # one proposal and one retry of a malformed reply; a chart is optional
 MAX_CHARTS = 3
 
 
@@ -100,16 +101,23 @@ def visualize_result(
     title = result.answer.title
     if data.truncated:
         candidates: list[dict] | None = []  # partial rows cannot support trustworthy charts
+    elif not has_chartable_numbers(data):
+        candidates = []  # one bar, two points, 0 0 0: nothing a chart would add, so the model is not even asked
     elif agent is None:
         candidates = None
-    elif is_simple_shape(data) and os.getenv("SECUREQUERY_VIZ_MODEL", "auto").strip().lower() != "always":
-        # One label column and one number column: the rule-based chart is as good, and this skips a model call.
+    elif (is_simple_shape(data) or is_small_summary(data)) and os.getenv("SECUREQUERY_VIZ_MODEL", "auto").strip().lower() != "always":
+        # One label column and one number column, or a few groups with many measures: the rule-based chart is as good
+        # (or the table says it all), and this skips a model call.
         candidates = None
     else:
         candidates = _propose(agent, result)
     if candidates is not None:
         candidates = candidates[:MAX_CHARTS]
     presentations = build_presentations(data=data, candidates=candidates, title=title)
+    # Whatever was proposed (by the model or inferred from the data), a chart that only repeats the table is dropped.
+    presentations = [p for p in presentations if p.type not in CHART_PRESENTATION_TYPES or chart_carries_information(data, p)]
+    if not any(p.type in CHART_PRESENTATION_TYPES for p in presentations):
+        presentations = build_presentations(data=data, candidates=[], title=title)  # the table presentation
     sql = result.metadata.sql if result.metadata else None
 
     def attach_code(p: Presentation) -> Presentation:

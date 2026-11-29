@@ -3,6 +3,7 @@
 import argparse
 
 def main() -> int:
+    """CLI: `python -m llm_checker "<question>" [--model M] [--max-attempts 1..3]`. Prints the CheckerResult as JSON; exit code 0 only when its status is "completed"."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("question")
     parser.add_argument("--model", help="Override the configured model or Azure deployment.")

@@ -47,6 +47,7 @@ class Channel:
         self._r = rfd
 
     def send(self, obj: dict) -> None:
+        """Write one length-prefixed JSON frame to the parent. Raises ValueError when the frame is larger than MAX_FRAME."""
         data = json.dumps(obj, allow_nan=False, separators=(",", ":")).encode("utf-8")
         if len(data) > MAX_FRAME:
             raise ValueError("result is too large")
@@ -65,6 +66,7 @@ class Channel:
         return b"".join(chunks)
 
     def request(self, obj: dict) -> dict:
+        """Send a frame and wait for the parent's reply frame (the parent serves the dataset to the child this way)."""
         self.send(obj)
         (size,) = struct.unpack(">I", self._read_exact(4))
         if size > MAX_FRAME:
@@ -84,6 +86,7 @@ class Sink:
         self.encoding = "utf-8"
 
     def write(self, text) -> int:
+        """Capture printed text up to the cap; the excess is dropped and `truncated` set. Raises once far more than the cap has been printed, which stops a print loop."""
         text = str(text)
         self.seen += len(text)
         if self.seen > self.cap * 8:
@@ -97,30 +100,38 @@ class Sink:
         return len(text)
 
     def flush(self) -> None:
+        """No-op (output is held in memory)."""
         pass
 
     def isatty(self) -> bool:
+        """Always False."""
         return False
 
     def value(self) -> str:
+        """The captured stdout, cut to the byte cap."""
         return "".join(self.parts).encode("utf-8", "replace")[: self.cap].decode("utf-8", "ignore")
 
 
 class Discard:
+    """A stdout/stderr replacement that throws everything away (used for stderr)."""
     encoding = "utf-8"
 
     def write(self, text) -> int:
+        """Accept and drop the text."""
         return len(str(text))
 
     def flush(self) -> None:
+        """No-op."""
         pass
 
     def isatty(self) -> bool:
+        """Always False."""
         return False
 
 
 # --------------------------------------------------------------------------------------- limits
 def apply_limits(limits: dict) -> None:
+    """Lower this process's resource limits (core dumps off, CPU time, address space on Linux only, file size, open files, process count) from the job's `limits`. A limit the platform does not support is skipped; the server's own watchdogs cover it."""
     import resource
     import signal
 
@@ -183,6 +194,7 @@ def read_roots() -> tuple[str, ...]:
 
 
 def install_audit_hook(roots: tuple[str, ...]) -> None:
+    """Install a sys.audit hook that refuses file access outside the allowed `roots`, writes, process creation, networking and the denied imports. Once installed it cannot be removed from user code."""
     realpath = os.path.realpath
     fspath = os.fspath
     deny = _DENY_PREFIXES
@@ -275,6 +287,7 @@ _PATH = re.compile(
 
 
 def scrub(text: str) -> str:
+    """Replace server paths in an error message with <server>/<path> and cap it at 600 characters, so errors reveal nothing about the machine."""
     prefixes = {sys.prefix, sys.base_prefix, sys.exec_prefix, os.getcwd(), os.environ.get("HOME", "")}
     for prefix in sorted(prefixes, key=len, reverse=True):
         if prefix and len(prefix) > 3:
@@ -284,6 +297,7 @@ def scrub(text: str) -> str:
 
 
 def describe_error(exc: BaseException) -> tuple[str, int | None]:
+    """(message, line) for an exception: a scrubbed `Type: message` and the line number inside the user's code, if any."""
     line = None
     tb = exc.__traceback__
     while tb is not None:
@@ -339,6 +353,7 @@ def json_value(value):
 
 
 def as_frame(value):
+    """Coerce a result (DataFrame, Series, ndarray, list, dict or a single value) into a DataFrame; any other type raises TypeError. A non-trivial index becomes columns."""
     import numpy as np
     import pandas as pd
 
@@ -365,6 +380,7 @@ def as_frame(value):
 
 
 def table_payload(value, max_rows: int, max_cols: int) -> dict:
+    """Turn a result into the JSON table sent to the client: unique string column names, values as strings, cut to max_rows x max_cols, with the true totals so truncation is visible."""
     frame = as_frame(value)
     names, seen = [], {}
     for col in frame.columns:
@@ -452,6 +468,7 @@ def _safe_builtins(sink: Sink, layers: frozenset) -> dict:
 
 
 def main(argv: list[str]) -> None:
+    """Child entry point: read the job the server wrote (and delete it), pre-load the imports, apply the enabled layers (static check, neutralize, rlimit, audit hook), execute the user's code with restricted builtins, and send the outcome frame back. Always ends with a `done` frame, even on failure."""
     job_path, wfd, rfd = argv[0], int(argv[1]), int(argv[2])
     chan = Channel(wfd, rfd)
     with open(job_path, "rb") as fh:

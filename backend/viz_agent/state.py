@@ -1,3 +1,5 @@
+"""Structured output schema for the visualization agent (the model's chart choice, validated by pydantic)."""
+
 from pydantic import BaseModel, Field
 
 from sql_agent.state import Presentation

@@ -20,6 +20,7 @@ def checker_kind() -> str:
 
 
 def cross_check_enabled() -> bool:
+    """True unless SECUREQUERY_CROSS_CHECK is off, 0, false or no."""
     return os.getenv(CROSS_CHECK_ENV, "on").strip().lower() not in _OFF
 
 

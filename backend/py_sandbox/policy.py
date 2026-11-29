@@ -92,6 +92,7 @@ _BANNED_PREFIXES = ("read_", "write_", "save", "load_", "gi_", "cr_", "ag_", "tb
 
 
 def attr_banned(name: str) -> bool:
+    """True when an attribute name may not be used in user code: private/dunder names, the BANNED_ATTRS list, `to_*` except ALLOWED_TO, and read_/write_/save/load_ and generator/frame internals prefixes."""
     if name.startswith("_") or name in BANNED_ATTRS:
         return True
     if name.startswith("to_"):

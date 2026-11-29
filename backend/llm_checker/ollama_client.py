@@ -5,11 +5,17 @@ import sys
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+try:
+    from core import call_budget
+except ImportError:  # pragma: no cover
+    from backend.core import call_budget
 from .agent import GENERATE, Candidate, SelfReview
 
 
 def make_ollama_model(model_name: str = "qwen2.5-coder:3b"):
+    """Returns a `call_model(system, user)` that asks a local Ollama model (/api/chat) and returns its JSON reply. Each call is counted against the question's call budget; the Candidate/SelfReview JSON schema is passed as `format`."""
     def call_model(system: str, user: str) -> str:
+        call_budget.spend()  # counted against the question's model-call budget
         payload = {
             "model": model_name,
             "messages": [

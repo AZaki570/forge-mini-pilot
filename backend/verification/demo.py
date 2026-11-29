@@ -25,6 +25,7 @@ DEMO_DECLINE = ("Demo mode only answers the 15 benchmark questions, plus "
 
 
 def is_demo() -> bool:
+    """True when FORGE_FAKE_AI=1: the app answers from canned replies instead of calling a model."""
     return os.getenv(DEMO_ENV) == "1"
 
 

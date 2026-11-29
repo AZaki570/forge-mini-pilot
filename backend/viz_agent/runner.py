@@ -204,6 +204,7 @@ def render_chart_png(
     presentation: dict[str, Any],
     library: str,
 ) -> bytes:
+    """Render a chart to PNG bytes for the given `library` by running a generated script in a restricted child process. The spec and SQL are validated first; raises RenderError for an unknown library, unsafe SQL, a forged spec or a truncated result."""
     if library not in LIBRARIES:
         raise RenderError("Unknown library.")
     chart, data = validated_chart(frame=frame, dictionary=dictionary, sql=sql, presentation=presentation)

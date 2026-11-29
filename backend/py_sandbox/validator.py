@@ -6,7 +6,6 @@ fast, line-numbered feedback and to shrink what the runtime layers have to stop.
 from __future__ import annotations
 
 import ast
-import re
 from dataclasses import dataclass, field
 
 from .policy import (
@@ -21,6 +20,7 @@ from .policy import (
 
 
 class PythonValidationError(Exception):
+    """Raised for code the static check rejects. `message` is safe to show; `line` is the line in the user's code (or None)."""
     def __init__(self, message: str, line: int | None = None):
         super().__init__(message)
         self.message = message
@@ -29,6 +29,7 @@ class PythonValidationError(Exception):
 
 @dataclass
 class Validated:
+    """The accepted syntax tree plus the allow-listed modules the code imports."""
     tree: ast.Module
     imports: set[str] = field(default_factory=set)  # allow-listed modules the code imports
 

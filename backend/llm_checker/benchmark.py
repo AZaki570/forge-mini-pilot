@@ -32,6 +32,7 @@ def answers_match(actual, expected: str) -> bool:
 
 
 def extract_scalar(execution: dict):
+    """The single value of a one-row, one-column, non-truncated execution result; None for any other shape."""
     rows = execution.get("rows") or []
     columns = execution.get("columns") or []
     if execution.get("truncated") or len(rows) != 1 or len(columns) != 1:
@@ -40,10 +41,12 @@ def extract_scalar(execution: dict):
 
 
 def file_hash(path: Path) -> str:
+    """SHA-256 hex digest of a file's bytes (identifies the exact benchmark file a run used)."""
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def main() -> int:
+    """CLI entry point for the checker benchmark run."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", help="Override the configured model or Azure deployment.")
     parser.add_argument("--max-attempts", type=int, choices=range(1, 4), default=1)

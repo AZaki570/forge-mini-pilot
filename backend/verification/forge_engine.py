@@ -37,6 +37,7 @@ ENGINE_LIMITS = (
 
 
 def forge_enabled() -> bool:
+    """True when SECUREQUERY_ENGINE=forge: questions go through the forge engine instead of the SQL agent."""
     return os.getenv(ENGINE_ENV, "sql_agent").strip().lower() == "forge"
 
 

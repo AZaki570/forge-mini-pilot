@@ -9,6 +9,7 @@ import re
 from forge.contracts import Attempt, Table
 from forge.referee import SAFE_ERROR_PREFIXES, _safe_error
 from sql_agent.state import MethodReport, RoundReport
+from verification.settings import debug_output_enabled
 
 SQL_METHOD = "SQL agent"
 PANDAS_METHOD = "Independent pandas check"
@@ -39,7 +40,7 @@ EXPLANATIONS = {
     "unit": "The two methods counted different things, for example patients in one and ICU days in the other.",
     "denominator": "The two methods gave a percentage out of different totals, for example out of patients in one and out of ICU days in the other.",
     "shape": "The two methods gave answers with different layouts (a single number versus a table, or different grouping or count columns), so they could not be compared.",
-    "groups": "The two methods found different groups (for example different categories or a different number of them).",
+    "groups": "The two methods returned different groups: one included groups the other left out, which usually means a filter was applied by only one of them.",
     "counts": "The two methods agreed on the groups but counted a different number of patients in at least one group.",
     "values": "Both methods ran and counted the same kind of thing, but their results did not match.",
     "columns": "The two methods used different columns of your data to answer, which usually means they understood the question differently.",
@@ -63,6 +64,8 @@ SUGGESTIONS = {
         "Say whether you want one overall number or a breakdown by group.",
     ],
     "groups": [
+        "State every condition that limits who is included (for example a diagnosis, ventilation or a time window) so both methods apply it.",
+        "Open Show SQL and Show the checker's code below and compare their WHERE conditions.",
         "Name the groups you want compared and the column that defines them.",
         "Check the categories in the Variable Dictionary and use those exact names.",
     ],
@@ -111,13 +114,41 @@ def _detail(attempt: Attempt, kind: str) -> str | None:
     if kind == "sql_agent" and error.startswith(_OWN_WRITER_ERRORS):
         return error[:300]
     if kind == "sql_check" and error.startswith("SQL checker:"):
-        return error[:300]  # written by our adapter from fixed messages and SQL-rule feedback, never results
+        reason = clean_reason(error[len("SQL checker:"):])
+        text = f"SQL checker: {reason}"
+        # The raw model text (it may be cut mid-sentence) is shown only in debug output.
+        return f"{text} [raw: {error[:300]}]" if debug_output_enabled() else text
     if kind not in ("sql_agent", "sql_check") and error.startswith(SAFE_ERROR_PREFIXES):
         return error[:300]
     return _safe_error(error)
 
 
+def _group_count(attempt: Attempt) -> str:
+    answer = attempt.run.answer
+    n = len(answer.rows) if isinstance(answer, Table) else 1
+    return f"{n} row{'s' if n != 1 else ''}"
+
+
+_SENTENCE = re.compile(r"^(.{12,200}?[.!?])(?:\s|$)", re.S)
+GENERIC_REASON = "it could not produce a usable result."
+
+
+def clean_reason(raw: str, limit: int = 160) -> str:
+    """A short, complete sentence from a model's free-text reason: the first sentence, capped, never a fragment cut
+    mid-sentence. Falls back to a fixed phrase when no whole sentence is there."""
+    text = " ".join((raw or "").split())
+    if 0 < len(text) <= limit and text[-1] in ".!?":
+        return text
+    match = _SENTENCE.match(text)
+    if not match and 0 < len(text) <= 80:
+        return text  # a short fixed message with no full stop; raw model text is far longer than this
+    if not match or len(match.group(1)) > limit:
+        return GENERIC_REASON
+    return match.group(1)
+
+
 def method_report(attempt: Attempt, kind: str) -> MethodReport:
+    """Summarise one side's Attempt for the clinician: method name, outcome, shape and row count, columns used, assumptions and code. Never includes result values."""
     answer = attempt.run.answer if attempt.run.ok else None
     shape = None
     rows = None
@@ -154,6 +185,8 @@ def round_report(number: int, category: str, writer: Attempt, checker: Attempt,
         )
     else:
         summary = EXPLANATIONS.get(category, EXPLANATIONS["values"])
+        if category == "groups" and _group_count(writer) != _group_count(checker):
+            summary += f" The SQL agent returned {_group_count(writer)} and the {checker_label} {_group_count(checker)}."
         if category == "shape" and detail:
             summary += f" Detail: {detail}"  # structure only: column counts and names, never a value
     return RoundReport(round=number, category=category, summary=summary)

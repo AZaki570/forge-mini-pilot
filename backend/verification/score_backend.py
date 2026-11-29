@@ -13,6 +13,7 @@ from sql_agent.state import FinalResult
 from verification.benchmark_runner import answer_of, matches_gold
 
 
+# Counts of benchmark outcomes (correct, wrong, cannot_verify, clarify, errors) and the mean number of rounds.
 class ScoreReport(BaseModel):
     total: int = 0
     correct: int = 0
@@ -40,6 +41,7 @@ def _outcome(result: FinalResult, gold) -> str:
 
 
 def score(rows: list[dict], run_question: Callable[[dict], FinalResult]) -> ScoreReport:
+    """Run every benchmark row through `run_question` and tally the outcomes into a ScoreReport."""
     report = ScoreReport()
     rounds = []
     for row in rows:
@@ -59,6 +61,7 @@ def score(rows: list[dict], run_question: Callable[[dict], FinalResult]) -> Scor
 
 
 def main(argv: list[str] | None = None) -> int:
+    """CLI entry point. Only `--fake` runs are allowed for now; real runs are refused."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--fake", action="store_true", help="script both LLMs with known-correct answers")
     args = parser.parse_args(argv)

@@ -100,17 +100,42 @@ def _count_label_fixed(reply: AgentReply, final: FinalResult, rows: list[dict]) 
     return reply
 
 
+def _declared_columns(meta, output_columns: list[str]) -> tuple[list[str], str | None]:
+    """The key and count columns the SQL agent declared, matched to the columns the query really returned.
+
+    A small model often names the count column loosely ("count" for `patient_count`). Pointing at the one count-like
+    column that exists fixes that bookkeeping slip; the answer itself is still compared as it was returned.
+    """
+    if not meta:
+        return [], None
+    have = {name.lower(): name for name in output_columns}
+    keys = [have[k.lower()] for k in meta.key_columns if k.lower() in have]
+    n_column = None
+    if meta.n_column:
+        wanted = meta.n_column.lower()
+        if wanted in have:
+            n_column = have[wanted]
+        else:
+            close = [name for low, name in have.items() if name not in keys and (wanted in low or low in wanted)]
+            if len(close) == 1:
+                n_column = close[0]
+    return keys if len(keys) == len(meta.key_columns) else list(meta.key_columns), n_column
+
+
 def final_to_attempt(final: FinalResult, known_columns: Iterable[str]) -> Attempt:
+    """Convert the SQL agent's FinalResult into a forge Attempt for the referee. The run fails (with a reason) when there is no answer, no `counted_by`, the result was truncated, or it has more than MAX_TABLE_ROWS rows. An empty table is a real answer."""
     meta = final.metadata
     sql = (meta.sql if meta else None) or ""
     columns = sql_columns(sql, known_columns) if sql else []
     counted_by = (meta.counted_by if meta else None) or _inferred_counted_by(final, sql)
+    output_columns = [column.key for column in final.data.columns] if final.data else []
+    declared_keys, declared_n = _declared_columns(meta, output_columns)
     reply = AgentReply(
         code=sql,
         unit=_UNIT.get(counted_by, counted_by) if counted_by else "value",
         denominator=_UNIT.get(meta.denominator, meta.denominator) if meta and meta.denominator else None,
-        key_columns=list(meta.key_columns) if meta else [],
-        n_column=meta.n_column if meta else None,
+        key_columns=declared_keys,
+        n_column=declared_n,
         assumptions=list(meta.assumptions) if meta else [],
     )
     if final.status != "success" or final.data is None:
@@ -119,8 +144,7 @@ def final_to_attempt(final: FinalResult, known_columns: Iterable[str]) -> Attemp
         return _failed(reply, "SQL agent did not say what it counted", columns)
     if final.data.truncated or len(final.data.rows) > MAX_TABLE_ROWS:
         return _failed(reply, f"answer table has more than {MAX_TABLE_ROWS} rows, too large to check", columns)
-    if not final.data.rows:
-        return _failed(reply, "answer table has no rows", columns)
+    # No rows is a real answer ("no group meets the conditions"), compared like any other table, not a failure.
 
     rows = [{name: _cell(value) for name, value in row.items()} for row in final.data.rows]
     reply = _count_label_fixed(reply, final, rows)

@@ -14,6 +14,7 @@ _lock = threading.Lock()
 
 
 def log_question(path: Path, *, dataset_id: str, question: str, result: FinalResult) -> None:
+    """Append one JSON line (time, dataset id, question, status, cross-check outcome, rounds, task type) to the question log under a lock. Never writes answers or rows."""
     cross = result.metadata.cross_check if result.metadata else None
     line = {
         "time": datetime.now(timezone.utc).isoformat(),

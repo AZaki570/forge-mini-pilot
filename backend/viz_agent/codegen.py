@@ -426,7 +426,7 @@ def _seaborn_script(p: Presentation, data: QueryData, *, run_output: str | None 
     if p.type not in {"pie", "heatmap"}:
         out += [f"ax.set_xlabel({xt!r})", f"ax.set_ylabel({yt!r})"]
     if p.type in {"bar", "stacked_bar", "line", "area"}:
-        out += ["if df[X].nunique() > 6:", "    plt.setp(ax.get_xticklabels(), rotation=45, ha='right')"]
+        out += ["if df[X].nunique() > 6:", "    plt.setp(ax.get_xticklabels(), rotation=45, ha='right')"]  # generated code, not meaning
     if p.type in {"bar", "horizontal_bar", "stacked_bar", "line", "area", "scatter", "kaplan_meier"} and (
         p.color_series or p.type in {"area", "kaplan_meier"}
     ):

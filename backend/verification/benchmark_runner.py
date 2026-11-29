@@ -24,6 +24,7 @@ DICTIONARY_PATH = ROOT / "data" / "data_dictionary.csv"
 
 
 def load_benchmark(path: Path = BENCHMARK_PATH) -> list[dict]:
+    """The benchmark rows (question, gold answer, gold pandas code) as a list of dicts."""
     return pd.read_csv(path).to_dict("records")
 
 
@@ -39,6 +40,7 @@ def gold_checker(row: dict) -> Agent:
 
 def run_question(row: dict, frame: pd.DataFrame, dictionary: pd.DataFrame, sql_response: SQLResponse,
                  checker: Agent | None = None) -> FinalResult:
+    """Runs one benchmark row through the full cross-check with a mocked SQL generator (answering with `sql_response`) and, unless given, the row's gold pandas code as the checker. No model is called."""
     generator = MagicMock()
     generator.invoke.return_value = {"structured_response": sql_response}
     workflow = build_sql_workflow(generator)
@@ -52,15 +54,18 @@ def run_question(row: dict, frame: pd.DataFrame, dictionary: pd.DataFrame, sql_r
 
 
 def fake_run_question() -> Callable[[dict], FinalResult]:
+    """A `row -> FinalResult` runner that uses the known-good GOLD_SQL for each row; for exercising the scorer without a model."""
     frame, dictionary = pd.read_csv(DATA_PATH), pd.read_csv(DICTIONARY_PATH)
     return lambda row: run_question(row, frame, dictionary, GOLD_SQL[row["id"]])
 
 
 def answer_of(result: FinalResult):
+    """The first value of the first row of a result (the scalar answer)."""
     return next(iter(result.data.rows[0].values()))
 
 
 def matches_gold(answer, gold) -> bool:
+    """True when the answer equals the gold value: numbers within 0.06, anything else as a case-insensitive string compare."""
     try:
         return abs(float(answer) - float(gold)) <= 0.06
     except (TypeError, ValueError):
