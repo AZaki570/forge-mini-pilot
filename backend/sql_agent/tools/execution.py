@@ -1,3 +1,6 @@
+"""Runs SQL against the mounted dataset in an in-memory DuckDB: row cap, JSON-safe values, schema-error hints, and the
+validated-run entry points.
+"""
 import math
 import threading
 import time as _time
@@ -9,7 +12,7 @@ import pandas as pd
 from langchain_core.tools import tool
 
 from ..validator import validate_sql
-from .database import read_data, read_data_dictionary, use_dataset, TABLE_NAME
+from .database import read_data, read_patient_summary, use_dataset, SUMMARY_TABLE, TABLE_NAME
 
 
 MAX_RESULT_ROWS = 1000
@@ -72,6 +75,33 @@ def _check_max_rows(max_rows: int) -> dict | None:
 SANDBOX_TIMEOUT_SECONDS = 20.0
 
 
+_SCHEMA_ERRORS = (duckdb.BinderException, duckdb.CatalogException, duckdb.ParserException)
+
+
+def _schema_error_detail(exc: Exception) -> str | None:
+    """DuckDB's own explanation, for the retry message only, and only for errors about names and structure.
+
+    Binder, catalog and parser errors talk about columns, functions and syntax taken from the SQL and the schema.
+    They never quote a stored value (conversion and constraint errors can, so those stay masked). The text is cut
+    to its first lines and the echoed SQL excerpt is dropped.
+    """
+    if not isinstance(exc, _SCHEMA_ERRORS):
+        return None
+    lines = []
+    for line in str(exc).splitlines():
+        line = line.strip()
+        if not line or line.startswith("LINE ") or set(line) <= {"^", " "}:
+            continue
+        lines.append(line)
+        if len(lines) == 3:
+            break
+    detail = " ".join(lines)[:400]
+    from ..validator.binder import duckdb_hint
+
+    hint = duckdb_hint(str(exc))
+    return (f"{detail} Fix: {hint}" if hint else detail) or None
+
+
 def _execute_query(
     sql: str,
     max_rows: int,
@@ -99,6 +129,10 @@ def _execute_query(
             },
         ) as conn:
             conn.register(TABLE_NAME, data)
+            if SUMMARY_TABLE in sql.lower():  # built (once per dataset) only when a query reads it
+                summary = read_patient_summary()
+                if summary is not None:
+                    conn.register(SUMMARY_TABLE, summary.frame)
             if timeout:
                 timer = threading.Timer(timeout, conn.interrupt)
                 timer.daemon = True
@@ -139,13 +173,17 @@ def _execute_query(
             if isinstance(exc, duckdb.InterruptException):
                 message = f"Query stopped after {timeout:g}s."
             return {"status": "error", "stage": "execution", "error": message}
-        return {
+        failure = {
             "status": "error",
             "stage": "execution",
             # Database exception text can quote a value from an uploaded row.
             # Keep retry feedback useful without sending that value to the model.
             "error": f"Query execution failed ({type(exc).__name__}).",
         }
+        detail = _schema_error_detail(exc)
+        if detail:
+            failure["detail"] = detail
+        return failure
     finally:
         if timer is not None:
             timer.cancel()
@@ -171,7 +209,11 @@ def run_sql(sql: str, max_rows: int = DEFAULT_MAX_ROWS) -> dict:
             "error": validation.get("error", "SQL validation failed."),
         }
 
-    return _execute_query(sql, max_rows)
+    sql = validation.get("sql") or sql  # the validator may have repaired a dropped column
+    outcome = _execute_query(sql, max_rows)
+    if validation.get("repaired") and isinstance(outcome, dict):
+        outcome["sql"] = sql
+    return outcome
 
 
 def run_sandbox_sql(
@@ -192,20 +234,23 @@ def run_sandbox_sql(
 
     started = _time.perf_counter()
     with use_dataset(frame, dictionary):
-        validation = validate_sql(sql, allow_set_operations=True)
+        validation = validate_sql(sql, allow_set_operations=True, allow_identifiers=True)  # the user's own SQL
         if not validation["valid"]:
             return {
                 "status": "error",
                 "stage": validation.get("stage", "validation"),
                 "error": validation.get("error", "SQL validation failed."),
             }
+        ran = validation.get("sql") or sql  # run what was validated, repairs included
         result = _execute_query(
-            sql,
+            ran,
             max_rows,
             expose_errors=True,
             timeout=SANDBOX_TIMEOUT_SECONDS,
         )
     result["elapsed_ms"] = round((_time.perf_counter() - started) * 1000)
+    if ran != sql:
+        result["sql"] = ran
     return result
 
 

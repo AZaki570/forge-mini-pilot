@@ -1,3 +1,4 @@
+"""Syntax stage: the text must be exactly one statement that sqlglot parses in the DuckDB dialect."""
 import sqlglot
 from sqlglot import exp
 from sqlglot.errors import ParseError

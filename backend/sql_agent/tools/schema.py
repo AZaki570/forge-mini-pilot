@@ -1,3 +1,4 @@
+"""Schema and dictionary lookups for the agent. Column profiles never return raw values or identifiers."""
 import re
 import duckdb
 import pandas as pd
@@ -123,6 +124,17 @@ def _looks_like_identifier(name: str) -> bool:
     return bool(set(words) & _ID_WORDS)
 
 
+def _dictionary_identifiers(data: pd.DataFrame) -> set[str]:
+    try:
+        from core.dataset_roles import identifier_columns
+    except ImportError:  # pragma: no cover
+        from backend.core.dataset_roles import identifier_columns
+    try:
+        return set(identifier_columns(data, read_data_dictionary()))
+    except Exception:
+        return set()
+
+
 def _profile_column(column_name: str) -> dict:
     """Calculate a bounded statistical summary without returning raw rows."""
     data = read_data()
@@ -150,11 +162,9 @@ def _profile_column(column_name: str) -> dict:
         "distinct_count": distinct_count,
     }
 
-    # Avoid returning raw identifier values.
-    identifier_columns = {
-        "patient_id",
-        "icu_visit_id",
-    }
+    # Avoid returning raw identifier values. The dictionary says which columns identify a patient, stay or admission;
+    # a name that merely looks like an identifier is withheld too (a privacy belt: it only ever hides values).
+    identifier_columns = _dictionary_identifiers(data)
 
     if column_name in identifier_columns or _looks_like_identifier(column_name):
         result["profile_type"] = "identifier"

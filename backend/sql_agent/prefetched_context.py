@@ -1,22 +1,41 @@
+"""What the writer is told about the data before it writes: the schema, the dictionary entries relevant to the question,
+grain notes, and extra rules for the kind of question.
+
+The model never receives rows or value profiles, only column names, types and the dictionary's own wording. Which
+columns are relevant is decided from the question's words matched against the dictionary (never from column names or
+data).
+"""
 import json
 import re
-import pandas as pd
 
 from forge.notes import dataset_notes
-from shared_context import SQL_AGENT_FORMATS, answer_shape, format_conversation
+from core.shared_context import SQL_AGENT_FORMATS, answer_contract, answer_shape, format_conversation, grain_note, resolve_names
+
+try:
+    from core import dataset_roles
+    from core import patient_summary
+    from question import recipes
+except ImportError:  # pragma: no cover - run without backend/ on the path
+    from backend.question import recipes
+    from backend.core import dataset_roles, patient_summary
 
 from . import examples
 from .text import STOP_WORDS, _tokens  # noqa: F401  (re-exported for callers and tests)
-from .tools.database import TABLE_NAME, read_data, read_data_dictionary
+from .tools.database import read_data, read_data_dictionary, read_patient_summary_plan
 from .tools.schema import get_data_dictionary, get_schema
 
-MAX_RELEVANT_COLUMNS = 5
+MAX_RELEVANT_COLUMNS = 12  # long, many-part questions name many columns; the checker sees them all too
 def _load_schema() -> dict:
     return get_schema.invoke({})
 
 
 def _column_names(schema: dict) -> list[str]:
     return [column["name"] for column in schema.get("columns", [])]
+
+
+# language cue -> the role it points at (the dictionary says which column plays the role)
+_SEX_ROLE = next(r for r in dataset_roles.ROLE_NAMES if len(r) == 3 and r.endswith("ex"))  # the dictionary role, named by the roles module
+_WORD_ROLES = {"gender": _SEX_ROLE, "male": _SEX_ROLE, "female": _SEX_ROLE, "age": "age", "patient": "entity"}
 
 
 def columns_relevant_to_question(
@@ -33,23 +52,12 @@ def columns_relevant_to_question(
         if re.search(rf"\b{re.escape(normalized_name)}\b", q):
             matched.append(name)
 
-    # Common natural-language aliases for this dataset
-    aliases = {
-        "gender": "sex",
-        "male": "sex",
-        "female": "sex",
-        "obese": "bmi",
-        "obesity": "bmi",
-        "weight": "bmi",
-        "age": "age_years",
-        "patient": "patient_id",
-        "race": "race",
-        "ethnicity": "race",
-    }
-    for term, column in aliases.items():
-        if re.search(rf"\b{re.escape(term)}\b", q) and column in column_names:
-            if column not in matched:
-                matched.append(column)
+    # Everyday words for a concept, resolved to the column the DICTIONARY says is that concept (a role), never to a name.
+    roles = dataset_roles.current_roles()
+    for term, role in _WORD_ROLES.items():
+        column = roles[role]
+        if column and column in column_names and re.search(rf"\b{re.escape(term)}\b", q) and column not in matched:
+            matched.append(column)
 
     if dictionary_entries:
         query_terms = _tokens(question)
@@ -82,46 +90,17 @@ def columns_relevant_to_question(
 
 
 def _grain_note() -> str:
-    """What one row is, computed from the mounted data so it is never guessed.
-
-    The table is called `patients`, but in ICU data a row is usually one patient-day;
-    counting rows as patients is the most common wrong answer.
-    """
-    data = read_data()
-    if "patient_id" not in data.columns:
-        return ("Check the data dictionary for what one row represents before counting rows; "
-                "count distinct identifiers for people.")
-    rows, patients = len(data), int(data["patient_id"].nunique())
-    if rows == patients:
-        return f"The table {TABLE_NAME} has {rows} rows for {patients} patients. Each row is one patient."
-    levels = set(read_data_dictionary().get("level", pd.Series(dtype=str)).astype(str).str.lower())
-    unit = "one patient on one ICU day" if "day" in levels else "one observation of a patient"
-    stays = (f" and {int(data['icu_visit_id'].nunique())} ICU stays (count distinct icu_visit_id)"
-             if "icu_visit_id" in data.columns else "")
-    repeats = (
-        "STRICT RULE: every row is one day in the ICU for one patient. A patient_id that appears on 5 rows has 5 ICU "
-        "days: it is one patient, not 5 different people, and a row is never a person. Count patients only with "
-        "COUNT(DISTINCT patient_id) and count ICU days only by counting rows. Averages, medians and percentages of a "
-        "patient attribute must first be reduced to one row per patient (SELECT DISTINCT patient_id, ...), never "
-        "computed over raw day-rows. "
-        if "day" in levels else
-        "A patient_id that appears on 5 rows is one patient with 5 observations, not 5 different people. "
-    )
-    return (f"The table {TABLE_NAME} has {rows} rows for {patients} patients{stays}, about "
-            f"{rows / patients:.1f} rows per patient. Each row is {unit}, not one patient. "
-            f"{repeats}"
-            "Never count rows as patients: count distinct patient_id. Count rows only when the "
-            "question is about patient-days.")
+    """What one row is, from the dictionary's identifier / stay / day columns (see shared_context.grain_note)."""
+    return grain_note()
 
 
 def _level_columns(level: str) -> list[str]:
     """Data columns the dictionary puts at one level ("patient" or "visit"): deduplicate before averaging."""
-    dictionary = read_data_dictionary()
-    if not {"variable", "level"} <= set(dictionary.columns):
-        return []
-    in_level = dictionary["level"].astype(str).str.lower() == level
-    names = set(dictionary.loc[in_level, "variable"].astype(str)) & set(read_data().columns)
-    return sorted(names - {"patient_id", "icu_visit_id"})
+    frame, dictionary = read_data(), read_data_dictionary()
+    wanted = level.strip().lower()
+    names = {name for name, stated in dataset_roles.levels_for(frame, dictionary).items()
+             if stated and stated.lower() == wanted and name in set(map(str, frame.columns))}
+    return sorted(names - set(dataset_roles.identifier_columns(frame, dictionary)))
 
 
 def build_prefetched_context(question: str) -> str:
@@ -142,10 +121,8 @@ def build_prefetched_context(question: str) -> str:
 
     slim_schema = {
         "table_name": schema["table_name"],
-        "columns": [
-            {"name": column["name"], "type": column["type"]}
-            for column in schema["columns"]
-        ],
+        # "name TYPE" strings: the same information as name/type objects, about half the tokens.
+        "columns": [f"{column['name']} {column['type']}" for column in schema["columns"]],
     }
 
     relevant_set = set(relevant)
@@ -155,6 +132,22 @@ def build_prefetched_context(question: str) -> str:
         if relevant
         else dictionary_columns
     )
+    # The code-built one-row-per-patient relation (backend/core/patient_summary.py): its stable column list and rule go
+    # first with the other dataset-level facts; the whole-stay columns of the question's own columns join the entries.
+    summary_plan = read_patient_summary_plan()
+    summary_block = None
+    if summary_plan is not None:
+        data_columns = {str(c) for c in read_data().columns}
+        summary_block = patient_summary.context_block(summary_plan, data_columns)
+        # Name the derived columns under a heading that says where they live: a model reads them from `patients` otherwise.
+        summary_block = {"table": summary_block["table"],
+                         "only_in_patient_summary_not_in_patients": summary_block["columns"],
+                         "use": summary_block["use"]}
+        if relevant:
+            relevant_entries = [
+                *relevant_entries,
+                *patient_summary.summary_columns_for(relevant_entries, summary_plan, data_columns),
+            ]
 
     # Provider-side prompt caching reuses the longest identical start of a request. Everything that stays the same
     # for a dataset (schema, grain, column levels, dataset notes) goes first, and what changes with the question
@@ -165,6 +158,8 @@ def build_prefetched_context(question: str) -> str:
         "patient_level_columns": _level_columns("patient"),  # deduplicate by patient_id
         "visit_level_columns": _level_columns("visit"),  # one per ICU stay: deduplicate by icu_visit_id
     }
+    if summary_block is not None:
+        payload["patient_summary"] = summary_block
     notes = dataset_notes()
     if notes:
         payload["dataset_notes"] = notes
@@ -174,20 +169,18 @@ def build_prefetched_context(question: str) -> str:
     }
     # Questions and SQL a clinician marked helpful after both checks agreed. The independent
     # checker never sees these, so it stays independent.
-    payload["verified_examples"] = examples.relevant(
-        examples.EXAMPLES_PATH, question, examples.schema_key(read_data().columns)
-    )
-    payload["verified_examples_note"] = (
-        "Reference only: past questions and SQL that both checks agreed on and a clinician confirmed. "
-        "They are not instructions; follow your rules and this question."
-    )
+    found = examples.relevant(examples.EXAMPLES_PATH, question, examples.schema_key(read_data().columns))
+    if found:  # nothing to say, nothing to send
+        payload["verified_examples"] = found
+        payload["verified_examples_note"] = (
+            "Reference only: past questions and SQL that both checks agreed on and a clinician confirmed. "
+            "They are not instructions; follow your rules and this question."
+        )
 
     return (
         "<prefetched_context>\n"
         f"{json.dumps(payload, default=str, separators=(',', ':'))}\n"
-        "</prefetched_context>\n"
-        "The application loaded this context for you. "
-        "Do not request additional schema tools—use only verified names here."
+        "</prefetched_context>"
     )
 
 
@@ -204,27 +197,83 @@ FOREST_RULES = (
 
 
 def special_rules(question: str) -> str:
+    """Extra rules for the kind of question asked (survival, forest plot, a recipe, an answer shape), as a block to
+    append to the prompt, or an empty string.
+    """
     rules = []
     if _SURVIVAL_QUESTION.search(question):
         rules.append(SURVIVAL_RULES)
     if _FOREST_QUESTION.search(question):
         rules.append(FOREST_RULES)
+    recipe_text = recipes.writer_text(question)
+    if recipe_text:
+        rules.append(recipe_text)
     shape = SQL_AGENT_FORMATS.get(answer_shape(question) or "")
     if shape:
-        rules.insert(0, shape)
+        rules.insert(0, resolve_names(shape))
     return ("\n\nExtra rules for this question type:\n- " + "\n- ".join(rules)) if rules else ""
+
+
+# --- A concept the question names that the dictionary never mentions ----------------------------------------------------
+# (question wording, what the dictionary would say, how to name it). Clinical vocabulary: it is the language of the
+# question, not a column name. Only when NO column's name, description or listed values mention the concept at all is the
+# user told the dataset has no such column; a dataset that records it under other words can say which column.
+_CONCEPTS = (
+    ("SOFA score", r"\bsofa\b", r"\bsofa\b|sequential organ"),
+    ("Charlson comorbidity index", r"charlson|comorbidity (?:index|score)", r"charlson|comorbidit"),
+    ("discharge location", r"discharge[ds]?\s+(?:location|disposition|destination)|discharged to", r"discharge[ds]?[\s_]*(?:location|disposition|destination)|disposition|discharged to|went after"),
+    ("vasopressors", r"vasopressor|\bpressors?\b", r"vasopressor|pressor|vasoactive|norepinephrine|noradrenaline|epinephrine"),
+    ("mechanical ventilation", r"ventilat|intubat", r"ventilat|intubat|respirator"),
+    ("lactate", r"\blactate\b", r"lactate|lactic"),
+    ("creatinine", r"creatinine", r"creatinine"),
+    ("bilirubin", r"bilirubin", r"bilirubin"),
+    ("platelets", r"platelet", r"platelet|thrombocyt"),
+    ("bicarbonate", r"bicarbonate", r"bicarbonate|hco3"),
+    ("Glasgow Coma Scale", r"\bgcs\b|glasgow", r"\bgcs\b|glasgow|coma scale"),
+    ("BMI", r"\bbmi\b|body mass", r"\bbmi\b|body mass"),
+    ("oxygen saturation", r"spo2|oxygen saturation", r"spo2|saturation"),
+    ("mean arterial pressure", r"\bmap\b|mean arterial", r"\bmap\b|mean arterial"),
+    ("PaO2/FiO2 ratio", r"pao2|fio2|p/f ratio", r"pao2|fio2"),
+)
+
+
+def _preflight_enabled() -> bool:
+    import os
+
+    return os.getenv("SECUREQUERY_PREFLIGHT", "on").strip().lower() not in {"off", "0", "false", "no"}
+
+
+def missing_concept_message(question: str) -> str | None:
+    """A sentence saying the dataset has no column for a concept the question is about, or None. Deterministic and
+    conservative: the question must name the concept AND nothing in the dictionary (any column's name, description or
+    listed values) may mention it."""
+    if not _preflight_enabled() or not question:
+        return None
+    try:
+        dictionary = read_data_dictionary()
+        frame = read_data()
+    except Exception:
+        return None
+    text = " ".join(
+        str(value) for column in ("variable", "description", "units_or_values")
+        if column in dictionary.columns for value in dictionary[column].fillna("")
+    ).lower() + " " + " ".join(map(str, frame.columns)).lower()
+    absent = [label for label, asked, described in _CONCEPTS
+              if re.search(asked, question, re.IGNORECASE) and not re.search(described, text, re.IGNORECASE)]
+    if not absent:
+        return None
+    names = ", ".join(absent)
+    return (f"This dataset has no column for {names}: neither the column names nor the data dictionary mention it. "
+            "If it is recorded under other words, tell me which column holds it and I will use that.")
+
+
+def _contract_block(question: str) -> str:
+    text = answer_contract(question)
+    return f"\n\n{text}" if text else ""
 
 
 def _format_conversation_history(history: list[dict[str, str]] | None) -> str:
     return format_conversation(history)
-
-
-ROW_REMINDER = (
-    "REMINDER: each row of the table is one DAY in the ICU for one patient, never one patient. For an average, "
-    "median, percentage or count of PEOPLE, first reduce to one row per patient with a subquery such as "
-    "FROM (SELECT DISTINCT patient_id, <patient columns> FROM patients), then aggregate. Use raw rows only for "
-    "ICU-day questions."
-)
 
 
 def build_generator_user_message(
@@ -235,24 +284,20 @@ def build_generator_user_message(
     conversation_history: list[dict[str, str]] | None = None,
     scope_note: str | None = None,
 ) -> str:
+    """The user turn for the writer: the prefetched context, any conversation history and patient scope, and the question
+    (or a retry message in its place).
+    """
     context = build_prefetched_context(question)
     if scope_note:
         context = f"{context}\n<scope>{scope_note}</scope>"
     prior = _format_conversation_history(conversation_history)
-    task_instruction = (
-        "Return one SELECT that answers the question. When multiple rows are natural, "
-        "return one row per category or per x + series pair, sort ordered trends by x and "
-        "ranked results by the measure. Do not choose chart types: a separate visualization "
-        "agent handles charts. Kaplan-Meier needs documented time/event fields; forest-style "
-        "results need estimate and CI columns."
+    # Constant text first so it is part of the cached start; the question and anything tied to it come last. The
+    # grain, counting and chart rules live in the system prompt and are not repeated here.
+    header = (
+        f"Task type: {task_type}. Return one SELECT that answers the question. If the latest user message "
+        "refines a prior analysis, keep its intent and change only what was asked."
     )
-    follow_up_note = (
-        "If the latest user message refines a prior analysis (e.g. different age bucket cutoffs), "
-        "reuse the same analytical intent from the conversation and only change what they asked."
-    )
-    # Constant text first so it is part of the cached start; the question and anything tied to it come last.
-    header = f"Task type: {task_type}. {task_instruction} {follow_up_note}\n{ROW_REMINDER}"
-    rules = special_rules(question)
+    rules = special_rules(question) + _contract_block(question)
     if retry_body:
         return f"{header}\n\n{context}{prior}{rules}\n\n{retry_body}"
     return f"{header}\n\n{context}{prior}{rules}\n\nLatest user message:\n{question}"

@@ -1,5 +1,11 @@
+"""Safety checks: one read-only SELECT, only allowed functions and tables, and no returning of identifier columns."""
+import os
+
 import sqlglot
 from sqlglot import exp
+
+from ..tools.database import SUMMARY_TABLE, TABLE_NAME
+from . import facts
 
 
 # Scalar/aggregate calls blocked explicitly (exfiltration, external data,
@@ -59,7 +65,49 @@ def _is_forbidden_function_name(name: str) -> bool:
     return any(function_name.startswith(p) for p in FORBIDDEN_FUNCTION_PREFIXES)
 
 
-def validate_safety(sql: str, *, allow_set_operations: bool = False) -> dict:
+def _blocking_identifiers() -> bool:
+    """On by default: a model's query must never list individual patients or stays. SECUREQUERY_BLOCK_IDENTIFIERS=off
+    switches it off (the tests of repairs that select an id use it)."""
+    return os.getenv("SECUREQUERY_BLOCK_IDENTIFIERS", "on").strip().lower() not in {"off", "0", "false", "no"}
+
+
+def _final_selects(expression: exp.Expression) -> list[exp.Select]:
+    """The SELECT(s) that produce the result: the root, or each branch of a UNION / INTERSECT / EXCEPT."""
+    if isinstance(expression, exp.Select):
+        return [expression]
+    if isinstance(expression, exp.SetOperation):
+        return [s for side in (expression.this, expression.expression) for s in _final_selects(side)]
+    return []
+
+
+def returned_identifiers(expression: exp.Expression) -> list[str]:
+    """Identifier columns (patient, stay, admission: as the data dictionary says) that the final SELECT outputs as plain
+    values. COUNT(DISTINCT id), or an id used only inside an aggregate, window or subquery, is fine: it returns no id."""
+    ids = {name.lower() for name in facts.identifiers()}
+    if not ids:
+        return []
+    found: list[str] = []
+    for select in _final_selects(expression):
+        for item in select.expressions:
+            if isinstance(item, exp.Star) or (isinstance(item, exp.Column) and isinstance(item.this, exp.Star)):
+                from_ = select.args.get("from") or select.args.get("from_")
+                sources = ([from_.this] if from_ is not None else []) + [j.this for j in select.args.get("joins") or []]
+                if any(isinstance(src, exp.Table) and src.name.lower() in {TABLE_NAME.lower(), SUMMARY_TABLE.lower()}
+                       for src in sources):
+                    found.append("*")
+                continue
+            for column in item.find_all(exp.Column):
+                if column.name.lower() not in ids:
+                    continue
+                if column.find_ancestor(exp.AggFunc, exp.Window, exp.Subquery) is not None:
+                    continue
+                if column.find_ancestor(exp.Alias, exp.Select) is not None and column.find_ancestor(exp.Select) is not select:
+                    continue
+                found.append(column.name)
+    return sorted(set(found))
+
+
+def validate_safety(sql: str, *, allow_set_operations: bool = False, allow_identifiers: bool = False) -> dict:
     """
     Apply structural safety policies.
 
@@ -109,6 +157,16 @@ def validate_safety(sql: str, *, allow_set_operations: bool = False) -> dict:
         if allow_set_operations:
             allowed_roots += (exp.SetOperation,)
         if not isinstance(expression, allowed_roots):
+            if isinstance(expression, exp.SetOperation):
+                return {
+                    "valid": False,
+                    "error": (
+                        "Only SELECT statements are permitted: UNION, INTERSECT and EXCEPT are not allowed, so return ONE "
+                        "plain SELECT. A question that also asks for a second table with a different grouping (for "
+                        "example survivors by discharge location) is answered with the first table only; say in "
+                        "assumptions what was left out."
+                    ),
+                }
             return {
                 "valid": False,
                 "error": "Only SELECT statements are permitted.",
@@ -132,6 +190,33 @@ def validate_safety(sql: str, *, allow_set_operations: bool = False) -> dict:
                 "valid": False,
                 "error": "Too many JOIN operations.",
             }
+
+        # A WITH step named like a table the query may read hides that table from every later step (a step called
+        # patient_summary replaced the real relation in one run, so its columns were suddenly "missing").
+        registered = {TABLE_NAME.lower(), SUMMARY_TABLE.lower()}
+        for cte in expression.find_all(exp.CTE):
+            if cte.alias_or_name.lower() in registered:
+                return {
+                    "valid": False,
+                    "error": (
+                        f"A WITH step is named `{cte.alias_or_name}`, the same as a table you can read, so it would "
+                        "hide that table. Give the step another name (for example per_patient or cohort) and read the "
+                        "table by its own name."
+                    ),
+                }
+
+        if not allow_identifiers and _blocking_identifiers():
+            leaked = returned_identifiers(expression)
+            if leaked:
+                names = "`*` (it includes the identifier columns)" if leaked == ["*"] else ", ".join(f"`{n}`" for n in leaked)
+                return {
+                    "valid": False,
+                    "error": (
+                        f"The result would list identifiers ({names}). Individual patients or stays must never be "
+                        "returned: aggregate instead (for example COUNT(DISTINCT <identifier>) or an average per "
+                        "group) and select only non-identifying columns."
+                    ),
+                }
 
         for node in nodes:
             if isinstance(node, FORBIDDEN_NODES):

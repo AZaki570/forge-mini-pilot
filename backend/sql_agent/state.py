@@ -1,3 +1,5 @@
+"""Data shapes: the FinalResult the API returns, the writer's structured reply (SQLResponse) and the workflow state.
+"""
 from typing import Any, Literal, TypedDict
 
 from pydantic.json_schema import SkipJsonSchema
@@ -13,12 +15,14 @@ Denominator = Literal["patients", "icu_stays", "patient_days"]
 
 
 class ColumnDefinition(BaseModel):
+    """One result column: its key, label and display type."""
     key: str
     label: str
     data_type: Literal["string", "number", "boolean", "date", "datetime"]
 
 
 class QueryData(BaseModel):
+    """The result table: columns, rows (capped), row count and whether it was cut off."""
     columns: list[ColumnDefinition] = Field(default_factory=list)
     rows: list[dict[str, Any]] = Field(default_factory=list)
     row_count: int = 0
@@ -26,6 +30,7 @@ class QueryData(BaseModel):
 
 
 class Answer(BaseModel):
+    """The headline of the answer: a metric, table, chart or text, with a title and a summary line."""
     type: Literal["metric", "table", "chart", "text"]
     title: str
     summary: str | None = None
@@ -35,6 +40,8 @@ class Answer(BaseModel):
 
 
 class Presentation(BaseModel):
+    # How to draw the answer: chart type, axes, series and bounds (axes name result columns).
+    # A comment, not a docstring: docstrings become part of the schema sent to the model.
     type: Literal[
         "metric",
         "table",
@@ -102,6 +109,7 @@ class MethodReport(BaseModel):
 
 
 class RoundReport(BaseModel):
+    """One cross-check round, reduced to its number, the kind of difference and a value-free summary."""
     round: int
     category: str
     summary: str
@@ -124,7 +132,37 @@ class CrossCheck(BaseModel):
     note: str | None = None
 
 
+class HowComputedColumn(BaseModel):
+    """A column the answer used: its dictionary meaning and what it was used for."""
+    name: str
+    meaning: str
+    level: str | None = None
+    used_for: str
+
+
+class HowComputed(BaseModel):
+    """How the answer was computed, in plain language: built in code, no model call, no data values."""
+
+    method: str
+    summary: str
+    steps: list[str] = Field(default_factory=list)
+    columns: list[HowComputedColumn] = Field(default_factory=list)
+    assumptions: list[str] = Field(default_factory=list)
+    checked_by: str | None = None
+
+
+class Reused(BaseModel):
+    """Set when a stored, verified answer was returned without asking the models."""
+
+    at: str  # ISO-8601 time the answer was stored
+    calls_saved: int | None = None
+    tokens_saved: int | None = None
+
+
 class QueryMetadata(BaseModel):
+    """Everything about the answer that is not the answer itself: SQL, grain, assumptions, cross-check, explanation,
+    reuse.
+    """
     sql: str | None = None
     tables_used: list[str] = Field(default_factory=list)
     assumptions: list[str] = Field(default_factory=list)
@@ -136,9 +174,14 @@ class QueryMetadata(BaseModel):
     cross_check: CrossCheck | None = None
     # Server-side id of an answer both checks agreed on; the only way to save it as an example.
     answer_id: str | None = None
+    how_computed: HowComputed | None = None
+    reused: Reused | None = None
 
 
 class FinalResult(BaseModel):
+    """The one object the API returns for a question: status, answer, data, charts and metadata. `parts` holds the other
+    answers of a question that was split.
+    """
     status: Literal["success", "error", "clarification_required"]
     question: str
     task_type: Literal["both"] | None = "both"
@@ -149,29 +192,35 @@ class FinalResult(BaseModel):
     metadata: QueryMetadata | None = None
     error: str | None = None
     clarification_question: str | None = None
+    # When a question with several parts could not be answered whole, each part is answered and cross-checked on its
+    # own: the first verified part is this result, and the other parts (verified or not, each with its own `question`,
+    # `status` and `metadata.cross_check`) are listed here. Empty for every ordinary answer.
+    parts: list["FinalResult"] = Field(default_factory=list)
 
 
 # --- Generator structured output (internal) ---
 
 
 class SQLResponse(BaseModel):
-    query: str | None = None
+    # The writer's structured reply: SQL plus a title, a one-line explanation, assumptions and what is counted. Kept short because each field costs reply time.
+    # (a comment, not a docstring: a docstring would be sent to the model in the schema)
+    # The question and the tables used are filled in by the workflow (from the request and the validated SQL), so the
+    # model is not asked to write them: every field it writes costs reply time.
     status: Literal["success", "error", "clarification_required"]
     sql: str | None = None
-    tables_used: list[str] = Field(default_factory=list)
     error: str | None = None
     clarification_question: str | None = None
     explanation: str | None = Field(
         default=None,
-        description="Why this SQL answers the question; used for answer.summary and assumptions.",
+        description="One short sentence (at most 25 words) on what the SQL computes.",
     )
     answer_title: str | None = Field(
         default=None,
-        description="Short title for the answer card shown to the user.",
+        description="Title for the answer card, at most 8 words.",
     )
     assumptions: list[str] = Field(
         default_factory=list,
-        description="Explicit analytical assumptions (definitions, grain, filters).",
+        description="At most 2 short phrases for real assumptions (definitions, grain). Empty list when there are none.",
     )
     counted_by: CountedBy | None = Field(
         default=None,
@@ -202,6 +251,7 @@ class SQLAgentOutput(BaseModel):
 
 
 class SQLAgentState(TypedDict, total=False):
+    """The workflow's working state, passed between the generate, verify, execute and finalize steps."""
     question: str
     task_type: Literal["both"]
     conversation_history: list[dict[str, str]]
@@ -219,3 +269,9 @@ class SQLAgentState(TypedDict, total=False):
     # Value-free note from the independent cross-check when a previous round disagreed.
     cross_check_feedback: str | None
     execution_results: dict[str, Any] | None
+    # Normalised text of every SQL that failed verification or execution, mapped to the error it hit. A retry that
+    # returns one of these again is not verified a second time; `identical_retry` counts such repeats in a row.
+    failed_sql: dict[str, str]
+    identical_retry: int
+    # The model stood by SQL that only the heuristic grain check objected to: verify it without that check.
+    grain_accepted: bool

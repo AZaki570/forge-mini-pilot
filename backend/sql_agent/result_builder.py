@@ -1,3 +1,6 @@
+"""Turns an executed query into the FinalResult the API returns: typed columns, display values, the answer card and its
+charts.
+"""
 from __future__ import annotations
 
 from typing import Any, Literal
@@ -55,14 +58,36 @@ def _execution_to_query_data(execution: dict[str, Any]) -> QueryData:
     )
 
 
+TITLE_LIMIT = 80
+
+
+def clip_title(text: str, limit: int = TITLE_LIMIT) -> str:
+    """A title of at most `limit` characters, cut at a word boundary (with an ellipsis), never in the middle of a word."""
+    text = " ".join((text or "").split())
+    if len(text) <= limit:
+        return text
+    cut = text[: limit - 1]
+    if text[limit - 1] != " " and " " in cut:  # the cut would fall inside a word: back up to the last space
+        cut = cut.rsplit(" ", 1)[0]
+    return cut.rstrip(" ,;:-–—(") + "…"
+
+
 def _build_answer_and_presentations(
     *,
     question: str,
     data: QueryData,
     generation: dict[str, Any],
 ) -> tuple[Answer, list[Presentation]]:
-    title = generation.get("answer_title") or question
+    title = clip_title(generation.get("answer_title") or question)
     summary = generation.get("explanation")
+
+    if data.row_count == 0:
+        return (
+            Answer(type="text", title=title, summary=generation.get("empty_note") or (
+                "No rows matched this question. Every row was removed by the conditions in the question, "
+                "so there is nothing to show."), display_value="No matching rows"),
+            [Presentation(type="text")],
+        )
 
     if data.row_count == 1 and len(data.columns) == 1:
         column = data.columns[0].key
@@ -135,6 +160,9 @@ def build_success_final_result(
     generation: dict[str, Any],
     task_type: str = "both",
 ) -> FinalResult:
+    """The FinalResult for a query that ran: answer card, data table, chart suggestions and metadata (SQL, counted_by,
+    assumptions).
+    """
     data = _execution_to_query_data(execution)
     answer, presentations = _build_answer_and_presentations(
         question=question,
@@ -142,6 +170,12 @@ def build_success_final_result(
         generation=generation,
     )
     primary = presentations[0] if presentations else None
+    assumptions = _assumptions_from_generation(generation)
+    how_computed = generation.get("how_computed")
+    if how_computed is None and sql:  # free SQL: read it from the SQL that ran
+        from question.answer_explanation import explain_answer
+
+        how_computed = explain_answer(question, sql, None, None, generation.get("assumptions"), generation.get("explanation"))
 
     return FinalResult(
         status="success",
@@ -154,12 +188,13 @@ def build_success_final_result(
         metadata=QueryMetadata(
             sql=sql,
             tables_used=tables_used,
-            assumptions=_assumptions_from_generation(generation),
+            assumptions=assumptions,
             verified=True,
             counted_by=generation.get("counted_by"),
             denominator=generation.get("denominator"),
             key_columns=list(generation.get("key_columns") or []),
             n_column=generation.get("n_column"),
+            how_computed=how_computed,
         ),
     )
 
@@ -172,6 +207,9 @@ def build_error_final_result(
     generation: dict[str, Any] | None = None,
     task_type: str = "both",
 ) -> FinalResult:
+    """The FinalResult for a question that could not be answered, carrying the error and any SQL and assumptions found so
+    far.
+    """
     generation = generation or {}
     return FinalResult(
         status="error",
@@ -194,6 +232,7 @@ def build_clarification_final_result(
     generation: dict[str, Any],
     task_type: str = "both",
 ) -> FinalResult:
+    """The FinalResult when the writer needs the user to say more (or the dataset has no such column)."""
     return FinalResult(
         status="clarification_required",
         question=question,

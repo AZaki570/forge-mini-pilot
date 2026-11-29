@@ -1,3 +1,4 @@
+"""The check_sql tool: runs the whole SQL validator (syntax, safety, meaning)."""
 from langchain_core.tools import tool
 
 from ..validator import validate_sql
