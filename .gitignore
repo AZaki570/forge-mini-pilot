@@ -6,3 +6,6 @@ backend/data_team_reports.jsonl
 backend/sql_agent/agent.log
 backend/question_log.jsonl
 backend/verified_examples.jsonl
+.ruff_cache/
+.DS_Store
+backend/answer_store.sqlite*
