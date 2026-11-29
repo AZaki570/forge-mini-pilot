@@ -4,7 +4,7 @@ import { useDeferredValue, useId, useMemo, useState } from "react";
 import { HeavyGate } from "@/components/HeavyGate";
 import { IdCombobox } from "@/components/IdCombobox";
 import { PatientAnalysis } from "@/components/PatientAnalysis";
-import { Search, SquareTerminal } from "lucide-react";
+import { Search, SquareTerminal, X } from "lucide-react";
 import { useDataset } from "@/context/DatasetProvider";
 import { AnalysisChart } from "@/components/AnalysisChart";
 import { NoDatasetPlaceholder } from "@/components/NoDatasetPlaceholder";
@@ -50,6 +50,18 @@ function Lookup({ dataset }: { dataset: Dataset }) {
   const [submitted, setSubmitted] = useState<string | null>(null);
   const [trendColumn, setTrendColumn] = useState<string | null>(null);
 
+  const [recent, setRecent] = useState<string[]>([]);
+  const samples = useMemo(() => (idColumn ? suggestIds(dataset, idColumn, "", 5) : []), [dataset, idColumn]);
+  const commit = (raw: string) => {
+    const id = raw.trim();
+    setInput(id);
+    setSubmitted(id || null);
+    setTrendColumn(null);
+    if (id && lookupPatient(dataset, idColumn ?? "", id)) {
+      setRecent((prev) => [id, ...prev.filter((x) => x !== id)].slice(0, 5));
+    }
+  };
+
   const entries = useMemo(() => new Map(codebookForDataset(dataset).map((e) => [e.variable, e])), [dataset]);
   const patientCount = useMemo(() => (idColumn ? patientCountFor(dataset, idColumn) : 0), [dataset, idColumn]);
   // Typing stays responsive on big cohorts: suggestions scan every row, so they follow a deferred copy of the text.
@@ -88,43 +100,87 @@ function Lookup({ dataset }: { dataset: Dataset }) {
   return (
     <div className="h-full overflow-y-auto bg-[#f7f6fa]">
       <div className="mx-auto max-w-7xl space-y-5 px-6 py-6">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            setSubmitted(input.trim() || null);
-            setTrendColumn(null);
-          }}
-          className="flex flex-wrap items-end gap-3"
-        >
-          <IdCombobox
-            label={label(idColumn)}
-            hint={`${patientCount.toLocaleString()} patients`}
-            value={input}
-            onChange={setInput}
-            onCommit={(id) => {
-              setSubmitted(id.trim() || null);
-              setTrendColumn(null);
+        <section aria-label="Find a patient" className="rounded-xl border border-[#e6e4eb] bg-white p-5 shadow-[0_1px_2px_rgba(28,26,34,0.04)]">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+            <h2 className="text-[18px] font-semibold text-[#1c1a22]">Patient lookup</h2>
+            <p className="text-[13px] text-[#6b6875]">
+              {patientCount.toLocaleString()} patients in this cohort
+            </p>
+          </div>
+          <p className="mt-1 max-w-3xl text-[14px] leading-relaxed text-[#55525e]">
+            See everything recorded for one patient: their fixed details, how their measurements changed from one ICU
+            day to the next, and a chat that answers questions about that patient only.
+          </p>
+          <ol className="mt-4 flex flex-wrap gap-x-6 gap-y-1 text-[13px] text-[#55525e]" aria-label="How it works">
+            {["Enter or pick a patient ID", "Review their details and daily measurements", "Ask a question about them"].map((step, i) => (
+              <li key={step} className="flex items-center gap-2">
+                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#f1ecf8] text-[12px] font-semibold text-[#4e2a84]" aria-hidden>
+                  {i + 1}
+                </span>
+                {step}
+              </li>
+            ))}
+          </ol>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              commit(input);
             }}
-            options={suggestions}
-            totalMatches={matchCount}
-          />
-          <button
-            type="submit"
-            className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#4e2a84] px-4 text-[14px] font-semibold text-white hover:bg-[#3b1f66] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4e2a84]"
+            className="mt-3 flex flex-wrap items-end gap-3"
           >
-            <Search className="h-3.5 w-3.5" aria-hidden />
-            Look up
-          </button>
-        </form>
+            <IdCombobox
+              label="Patient ID"
+              value={input}
+              onChange={setInput}
+              onCommit={commit}
+              options={suggestions}
+              totalMatches={matchCount}
+            />
+            <button
+              type="submit"
+              className="inline-flex h-11 items-center gap-1.5 rounded-lg bg-[#4e2a84] px-5 text-[14px] font-semibold text-white hover:bg-[#3b1f66] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4e2a84]"
+            >
+              <Search className="h-4 w-4" aria-hidden />
+              Look up
+            </button>
+            {submitted && (
+              <button
+                type="button"
+                onClick={() => {
+                  setInput("");
+                  setSubmitted(null);
+                  setTrendColumn(null);
+                }}
+                className="inline-flex h-11 items-center gap-1.5 rounded-lg border border-[#d4d0dd] bg-white px-4 text-[14px] font-medium text-[#3d3a45] hover:border-[#4e2a84]"
+              >
+                <X className="h-4 w-4" aria-hidden />
+                Clear
+              </button>
+            )}
+          </form>
+          <IdShortcuts title={recent.length > 0 ? "Recent" : "Try one"} ids={recent.length > 0 ? recent : samples} current={submitted} onPick={commit} />
+          <p className="mt-3 text-[12.5px] text-[#6b6875]">
+            Type part of an ID to narrow the list, then press Enter or choose one. Capital letters and extra spaces don&apos;t matter.
+          </p>
+        </section>
 
         {!submitted ? (
-          <p className="text-[14px] text-[#6b6875]">
-            Type an ID, or pick one from the suggestions. Matching ignores case and surrounding spaces.
-          </p>
+          <section aria-label="What you will see" className="grid gap-3 sm:grid-cols-3">
+            {[
+              ["Patient details", "Facts that stay the same for the whole stay, such as age, sex and diagnosis."],
+              ["Day-by-day measurements", "A chart and table of each measurement for every ICU day, in order."],
+              ["Ask about this patient", "Ask in plain English. The server limits analysis to this patient's rows, and a second check normally reviews the answer."],
+            ].map(([title, body]) => (
+              <div key={title} className="rounded-lg border border-[#e6e4eb] bg-white px-4 py-3">
+                <h3 className="text-[13.5px] font-semibold text-[#1c1a22]">{title}</h3>
+                <p className="mt-1 text-[13px] leading-relaxed text-[#55525e]">{body}</p>
+              </div>
+            ))}
+          </section>
         ) : !record ? (
           <div role="status" className="rounded-lg border border-[#e6e4eb] bg-white px-4 py-4 text-[14px] text-[#3d3a45]">
             <p>
-              No patient with ID <span className="font-mono">{submitted}</span>.
+              No patient with ID <span className="font-mono">{submitted}</span> in this cohort. Check the spelling, or pick one of the IDs below.
             </p>
             {suggestions.length > 0 && (
               <p className="mt-2 text-[13px] text-[#6b6875]">
@@ -153,11 +209,12 @@ function Lookup({ dataset }: { dataset: Dataset }) {
               <h2 className="text-[18px] font-semibold text-[#1c1a22]">
                 <span className="font-mono" translate="no">{record.id}</span>
                 <span className="ml-3 text-[14px] font-normal text-[#55525e]">
-                  {record.rows.length} {record.rows.length === 1 ? "row" : "rows"}
+                  {record.rows.length} {record.rows.length === 1 ? "recorded day" : "recorded days"} (one row per day)
                 </span>
               </h2>
               <button
                 type="button"
+                title="Opens a query for this patient that you can edit and run"
                 onClick={() => {
                   stashSandboxDraft(patientSql(idColumn, record.id));
                   setNav("sandbox");
@@ -174,12 +231,13 @@ function Lookup({ dataset }: { dataset: Dataset }) {
               {record.fixed.length > 0 && (
                 <section aria-labelledby={`${listId}-fixed`} className="rounded-lg border border-[#e6e4eb] bg-white p-4">
                   <h3 id={`${listId}-fixed`} className="text-[13px] font-semibold text-[#1c1a22]">
-                    Constant for this patient
+                    Patient details
+                    <span className="ml-2 text-[12px] font-normal text-[#6b6875]">the same on every day</span>
                   </h3>
                   <dl className="mt-3 grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
                     {record.fixed.map(({ column, value }) => (
                       <div key={column} className="min-w-0">
-                        <dt className="truncate text-[12px] text-[#6b6875]" title={entries.get(column)?.description || column}>
+                        <dt className="break-words text-[12px] text-[#6b6875]" title={entries.get(column)?.description || column}>
                           {label(column)}
                         </dt>
                         <dd className="mt-0.5 text-[14px] font-medium tabular-nums text-[#1c1a22]">
@@ -198,14 +256,14 @@ function Lookup({ dataset }: { dataset: Dataset }) {
                 <section className="rounded-lg border border-[#e6e4eb] bg-white">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#eeebf3] px-4 py-3">
                     <h3 className="text-[13px] font-semibold text-[#1c1a22]">
-                      {record.orderedBy ? "Over time" : "By row"}
+                      {record.orderedBy ? "Day-by-day measurements" : "Measurements by row"}
                       <span className="ml-2 text-[12px] font-normal text-[#6b6875]">
-                        {record.orderedBy ? `sorted by ${label(record.orderedBy)}` : "in file order"}
+                        {record.orderedBy ? `one row per day, sorted by ${label(record.orderedBy)}` : "in the order they appear in the file"}
                       </span>
                     </h3>
                     {numericVarying.length > 0 && (
                       <label className="flex items-center gap-2 text-[13px] text-[#55525e]">
-                        Trend
+                        Chart measurement
                         <select
                           value={activeTrend ?? ""}
                           onChange={(e) => setTrendColumn(e.target.value)}
@@ -230,7 +288,7 @@ function Lookup({ dataset }: { dataset: Dataset }) {
                       <thead>
                         <tr>
                           <th scope="col" className="sticky top-0 z-10 w-10 border-b border-[#e6e4eb] bg-[#f7f6fa] px-3 py-2 text-right text-[12px] font-medium text-[#6b6875]">
-                            #
+                            Day
                           </th>
                           {record.varying.map((c) => (
                             <th key={c} scope="col" title={c} className="sticky top-0 z-10 whitespace-nowrap border-b border-[#e6e4eb] bg-[#f7f6fa] px-3 py-2 font-semibold text-[#1c1a22]">
@@ -302,4 +360,28 @@ function useTrend(
     const chart = sandboxChartResult("", run);
     return chart ? { ...chart, chartXLabel: orderedBy ? `Row (by ${label(orderedBy)})` : "Row", chartYLabel: label(column), chartTitle: label(column) } : null;
   }, [rows, column, label, orderedBy]);
+}
+
+/** One-click IDs under the search box: recent lookups, or a few sample IDs before anything was looked up. */
+function IdShortcuts({ title, ids, current, onPick }: { title: string; ids: string[]; current: string | null; onPick: (id: string) => void }) {
+  if (ids.length === 0) return null;
+  return (
+    <div className="mt-4 flex flex-wrap items-center gap-2">
+      <span className="text-[12px] font-semibold uppercase tracking-wide text-[#6b6875]">{title}</span>
+      {ids.map((id) => (
+        <button
+          key={id}
+          type="button"
+          onClick={() => onPick(id)}
+          aria-pressed={current === id}
+          translate="no"
+          className={`rounded-full border px-3 py-1 font-mono text-[12.5px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4e2a84] ${
+            current === id ? "border-[#4e2a84] bg-[#f3effa] text-[#4e2a84]" : "border-[#e6e4eb] bg-[#faf9fc] text-[#3d3a45] hover:border-[#c9b8e6]"
+          }`}
+        >
+          {id}
+        </button>
+      ))}
+    </div>
+  );
 }

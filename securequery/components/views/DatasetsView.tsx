@@ -5,6 +5,7 @@ import { useDeferredValue, useMemo, useState } from "react";
 import { useDataset } from "@/context/DatasetProvider";
 import { NoDatasetPlaceholder } from "@/components/NoDatasetPlaceholder";
 import { filterRowsBySearch } from "@/lib/csv";
+import { getGrain } from "@/lib/patientLevel";
 
 export function DatasetsView() {
   const {
@@ -126,7 +127,7 @@ export function DatasetsView() {
                   </span>
                 </span>
                 <span className="text-[13px] tabular-nums text-[#3d3a45]">
-                  {d.rows.length.toLocaleString("en-US")} records, {d.columns.length} variables
+                  {d.rows.length.toLocaleString("en-US")} {getGrain(d).repeated ? "ICU days (one row per day)" : "rows"}, {d.columns.length} variables
                 </span>
               </button>
               <button
@@ -174,7 +175,7 @@ export function DatasetsView() {
 
       <section>
         <div className="mb-2.5 flex flex-wrap items-baseline gap-2.5">
-          <h2 className="text-[16px] font-semibold text-[#1c1a22]">Cohort record preview</h2>
+          <h2 className="text-[16px] font-semibold text-[#1c1a22]">Cohort row preview</h2>
           <span className="text-[13px] text-[#6b6875]">
             {search.trim()
               ? `${matches.length.toLocaleString("en-US")} of ${activeDataset.rows.length.toLocaleString("en-US")} rows match "${search.trim()}"${matches.length > filtered.length ? `, showing first ${filtered.length}` : ""}`

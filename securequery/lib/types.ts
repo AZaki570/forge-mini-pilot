@@ -121,6 +121,23 @@ export interface ChartViewSpec {
   presentationSpec?: Record<string, unknown>;
 }
 
+/** How an answer was computed, written by the backend: the plan, the columns it read (as the dictionary describes them) and what it assumed. */
+/** A verified answer that was stored earlier and reused without asking the models. */
+export interface Reused {
+  at: string;
+  callsSaved: number | null;
+  tokensSaved: number | null;
+}
+
+export interface HowComputed {
+  method: "form" | "sql";
+  checkedBy?: string;
+  summary: string;
+  steps: string[];
+  columns: { name: string; meaning: string; level: string | null; usedFor: string }[];
+  assumptions: string[];
+}
+
 export interface AnalysisResult {
   id: string;
   question: string;
@@ -151,6 +168,12 @@ export interface AnalysisResult {
   answerSql?: string | null;
   /** Server-side id of an answer both checks agreed on; needed to rate it. */
   answerId?: string | null;
+  /** Plain-language account of how the answer was computed; absent for general or failed answers. */
+  howComputed?: HowComputed;
+  /** Set when this answer came from the store of verified answers. */
+  reused?: Reused;
+  /** A question with several parts: each part is its own checked answer, shown below the main one. */
+  parts?: AnalysisResult[];
   /** When set, inspector shows one chart per entry (same `chartData` as the parent). */
   chartViews?: ChartViewSpec[];
   taskType?: "both";

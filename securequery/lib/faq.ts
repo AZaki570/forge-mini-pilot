@@ -2,6 +2,14 @@
 export const FAQ_CATEGORIES = ["About SecureQuery", "Getting started", "Answers you can trust", "Privacy and data", "Tools and pages"] as const;
 export type FaqCategory = (typeof FAQ_CATEGORIES)[number];
 
+export const FAQ_CATEGORY_DESCRIPTIONS: Record<FaqCategory, string> = {
+  "About SecureQuery": "A quick overview of what SecureQuery does and who it helps.",
+  "Getting started": "Prepare your data and ask clear questions with useful results.",
+  "Answers you can trust": "Learn how answers are checked and what to do when checks disagree.",
+  "Privacy and data": "See what is stored, what reaches the model, and which model is available.",
+  "Tools and pages": "Find guidance for patient lookup, charts, SQL, and saved questions.",
+};
+
 export interface FaqEntry {
   id: string;
   category: FaqCategory;
@@ -73,7 +81,7 @@ export const FAQ: FaqEntry[] = [
     category: "Answers you can trust",
     question: "How do I know an answer is correct?",
     answer:
-      "Every answer is produced twice, by two independent methods: the SQL agent and a separate checker that does not see the other's work. A referee compares the results. Only when they agree is the answer shown, with a \"Checked by two independent methods\" badge. You can also open the Verification inspector to read the SQL and the method.",
+      "For data questions, SecureQuery normally compares the SQL agent's result with a separate checker that uses a different method. When they agree, the answer is marked as checked. You can open the Verification inspector to review the SQL and checking details. If checking is turned off on the server, the answer is labeled \"Not checked.\"",
     keywords: ["verify", "check", "correct", "trust", "accurate", "referee", "two", "independent", "badge"],
   },
   {
@@ -81,8 +89,32 @@ export const FAQ: FaqEntry[] = [
     category: "Answers you can trust",
     question: "Why did I get \"I couldn't verify this answer\"?",
     answer:
-      "The two methods did not agree after several rounds, so SecureQuery withholds the number instead of guessing. Each round, both methods get feedback about how their answers differed (never the values) and try again. You can rephrase the question, say whether you want one overall number or a breakdown, or send it to the data team.",
+      "The SQL agent and checker did not agree within the allowed attempts, so SecureQuery does not mark the answer as verified. Try clarifying the measure or saying whether you want one overall result or a breakdown. You can also send the question to the data team.",
     keywords: ["verify", "disagree", "cannot", "couldn", "failed", "rounds", "rephrase", "data team", "withheld"],
+  },
+  {
+    id: "speed",
+    category: "Answers you can trust",
+    question: "Why can an answer take a minute?",
+    answer:
+      "Answer time depends on the question, the size of the data being queried, and the connection to the AI service. SecureQuery also checks results; when the first two methods disagree, it may take extra attempts to resolve the difference.",
+    keywords: ["slow", "time", "long", "wait", "speed", "fast", "minute", "performance", "rounds"],
+  },
+  {
+    id: "clinical-use",
+    category: "Answers you can trust",
+    question: "Can I use an answer to make clinical decisions?",
+    answer:
+      "No. SecureQuery is for exploring and understanding a cohort. Two agreeing methods make a wrong answer less likely, but they can share the same misreading of your question. Read the SQL and assumptions, and confirm anything important before acting on it.",
+    keywords: ["clinical", "decision", "medical", "safe", "rely", "diagnosis", "treatment", "reliable", "limits"],
+  },
+  {
+    id: "which-data",
+    category: "Getting started",
+    question: "What kind of data works best?",
+    answer:
+      "Any cohort CSV with a matching data dictionary. It is tuned for ICU patient-day data, where one patient has a row for each ICU day and a patient ID column links the rows. Other layouts work, but the dictionary then needs to say clearly what a row represents.",
+    keywords: ["data", "format", "dataset", "layout", "csv", "icu", "supported", "columns", "file"],
   },
   {
     id: "rate",
@@ -97,7 +129,7 @@ export const FAQ: FaqEntry[] = [
     category: "Privacy and data",
     question: "What can the AI model see?",
     answer:
-      "Only your question and the dataset's structure: column names, types and the data dictionary. Patient rows are never sent to the model. The SQL it writes is run on your cohort inside the app's own database, and the agents' feedback to each other contains no values.",
+      "The model receives your question and dataset details such as column names, types, and relevant dictionary notes. Raw patient rows are not sent directly to the model; generated SQL runs on the server against your data. For follow-ups, SecureQuery may also send earlier questions, answer summaries, and SQL as context, which can include values from a previous result.",
     keywords: ["privacy", "data", "patient", "rows", "see", "private", "send", "model", "sent"],
   },
   {
@@ -111,10 +143,10 @@ export const FAQ: FaqEntry[] = [
   {
     id: "models",
     category: "Privacy and data",
-    question: "Which AI models are supported?",
+    question: "Which AI model does SecureQuery use?",
     answer:
-      "Azure OpenAI and a local llama.cpp Gemma 4 E2B model. Switch between them in the Model provider card in the sidebar and test the connection first. Use the local model with synthetic data only; real patient data uses the approved Azure configuration.",
-    keywords: ["azure", "gemma", "llama", "provider", "openai", "local", "switch", "model"],
+      "Azure OpenAI is the only model available in SecureQuery. Its deployment is configured on the agent API, so there is no model choice to make in the app. If the connection is unavailable, start or check the agent API and use Retry API connection.",
+    keywords: ["azure", "provider", "openai", "deployment", "connection", "model"],
   },
   {
     id: "insights",
@@ -145,8 +177,8 @@ export const FAQ: FaqEntry[] = [
     category: "Tools and pages",
     question: "Can I look at one patient?",
     answer:
-      "Yes. Patient lookup finds a patient by ID and shows what is recorded for them. You can also scope a question to that patient so the answer applies to them only.",
-    keywords: ["patient", "lookup", "single", "individual", "scope", "timeline", "id"],
+      "Yes. Patient Lookup shares Analysis Workspace's query pipeline, with one key difference: before analysis, the server filters the cohort to that patient's rows. By default, the SQL agent answers and a separate checker reviews the result, so it is not SQL-only. Patient questions skip AI chart selection. Server settings can choose the experimental writer and checker or turn checking off; unchecked answers are labeled \"Not checked.\"",
+    keywords: ["patient", "lookup", "single", "individual", "scope", "timeline", "id", "agent", "checker"],
   },
   {
     id: "pins",

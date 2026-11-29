@@ -1,4 +1,7 @@
+import { mapHowComputed } from "./howComputed";
+import { mapReused } from "./reused";
 import { pickRecommendedCharts } from "./chartRecommendations";
+import { usefulCharts } from "./chartUsefulness";
 import type { AnalysisResult, ChartKind, ChartViewSpec, CrossCheckResult, PrepIssue } from "./types";
 
 /** JSON shape returned by FastAPI `SQLAgentOutput`. */
@@ -29,9 +32,15 @@ export interface FinalResultPayload {
     verified?: boolean;
     cross_check?: CrossCheckResult | null;
     answer_id?: string | null;
+    /** How the answer was computed (see lib/howComputed.ts). */
+    how_computed?: unknown;
+    /** Set when the answer was reused from the store (see lib/reused.ts). */
+    reused?: unknown;
   } | null;
   error?: string | null;
   clarification_question?: string | null;
+  /** A question with several parts: each part answered and cross-checked on its own. */
+  parts?: FinalResultPayload[] | null;
 }
 
 export interface AgentPresentationPayload {
@@ -189,6 +198,7 @@ function buildChartView(
 export function mapAgentResultToAnalysis(
   payload: FinalResultPayload,
   question: string,
+  isPart = false,
 ): AnalysisResult {
   const id = `agent-${Date.now()}`;
   const data = payload.data;
@@ -212,9 +222,10 @@ export function mapAgentResultToAnalysis(
     return out;
   });
 
-  const tableColumns =
-    data?.columns.map((c) => c.key) ??
-    (answer?.value !== undefined && answer.value !== null ? ["Answer"] : []);
+  const tableColumns = disagreed
+    ? []
+    : (data?.columns.map((c) => c.key) ??
+      (answer?.value !== undefined && answer.value !== null ? ["Answer"] : []));
   const tableRows: Record<string, string | number>[] = chartData.map((row) => {
     const out: Record<string, string | number> = {};
     for (const [key, value] of Object.entries(row)) out[key] = value ?? "";
@@ -233,9 +244,13 @@ export function mapAgentResultToAnalysis(
         : []
   ).filter(Boolean) as NonNullable<FinalResultPayload["presentation"]>[];
 
-  const chartViews: ChartViewSpec[] = rawPresentations
-    .map((p) => buildChartView(p, tableColumns, chartData))
-    .filter((v): v is ChartViewSpec => v !== null);
+  // A chart that only repeats the table (one point, every value the same, a one-slice pie) is not shown at all.
+  const chartViews: ChartViewSpec[] = usefulCharts(
+    chartData,
+    rawPresentations
+      .map((p) => buildChartView(p, tableColumns, chartData))
+      .filter((v): v is ChartViewSpec => v !== null),
+  );
 
   const primary = chartViews[0];
   const xKey = primary?.chartXKey ?? presentation?.x_axis ?? tableColumns[0] ?? "x";
@@ -291,6 +306,13 @@ export function mapAgentResultToAnalysis(
     },
   ];
 
+  // Each part goes through the same mapping, so a part that failed its check keeps no table or chart. Parts do not nest.
+  const parts: AnalysisResult[] = isPart
+    ? []
+    : (Array.isArray(payload.parts) ? payload.parts : [])
+        .filter(Boolean)
+        .map((part) => mapAgentResultToAnalysis(part, part.question || question, true));
+
   const hasChart =
     payload.status === "success" && chartViews.length > 0 && chartData.length > 0;
   const taskType = "both" as const;
@@ -304,6 +326,8 @@ export function mapAgentResultToAnalysis(
     headline,
     interpretation,
     assumptions: assumptions.length ? assumptions : undefined,
+    howComputed: disagreed || payload.status !== "success" ? undefined : mapHowComputed(meta?.how_computed),
+    reused: disagreed || payload.status !== "success" ? undefined : mapReused(meta?.reused),
     kpis,
     chartKind,
     compatibleCharts,
@@ -335,6 +359,7 @@ export function mapAgentResultToAnalysis(
     crossCheck,
     answerSql: meta?.sql ?? null,
     answerId: meta?.answer_id ?? null,
+    parts: parts.length > 0 ? parts : undefined,
     methodology: {
       testName: "SQL agent (LangGraph)",
       testStatistic: meta?.verified ? "executed" : "—",
@@ -431,6 +456,8 @@ export interface AgentMountResponse {
   confirmation_required?: boolean;
   issues?: PrepIssue[];
   applied_issue_ids?: string[];
+  /** What the data dictionary leaves unsaid (the agents skip the related checks instead of guessing). */
+  dictionary_notes?: string[];
 }
 
 export async function mountAgentDataset(
@@ -517,7 +544,7 @@ export async function querySqlAgentStream(
   question: string,
   onProgress: (message: string, phase: string) => void,
   conversationHistory?: ConversationTurnPayload[],
-  options: { scope?: { column: string; id: string }; signal?: AbortSignal } = {},
+  options: { scope?: { column: string; id: string }; signal?: AbortSignal; fresh?: boolean } = {},
 ): Promise<AnalysisResult> {
   const res = await fetch("/api/agent/query/stream", {
     method: "POST",
@@ -528,6 +555,7 @@ export async function querySqlAgentStream(
       question,
       conversation_history: conversationHistory ?? [],
       ...(options.scope ? { scope: options.scope } : {}),
+      ...(options.fresh ? { fresh: true } : {}),
     }),
   });
 

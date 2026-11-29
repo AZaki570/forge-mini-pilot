@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useRef, useState } from "react";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, Search } from "lucide-react";
 
 /**
  * Text field with a dropdown of matching IDs (ARIA combobox). Typing narrows the list,
@@ -71,6 +71,7 @@ export function IdCombobox({
         {hint && <span className="ml-1 font-normal text-[#6b6875]">· {hint}</span>}
       </label>
       <div className="relative mt-1">
+        <Search className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-[#8a8794]" aria-hidden />
         <input
           id={`${uid}-input`}
           ref={input}
@@ -94,7 +95,7 @@ export function IdCombobox({
           autoComplete="off"
           spellCheck={false}
           placeholder={options[0] ? `Type or pick, e.g. ${options[0]}` : "Enter an ID"}
-          className="h-10 w-full rounded-lg border border-[#d4d0dd] bg-white py-0 pl-3 pr-10 font-mono text-[14px] text-[#1c1a22] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#4e2a84]"
+          className="h-11 w-full rounded-lg border border-[#d4d0dd] bg-white py-0 pl-9 pr-10 font-mono text-[14px] text-[#1c1a22] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#4e2a84]"
         />
         <button
           type="button"
@@ -106,7 +107,7 @@ export function IdCombobox({
             input.current?.focus();
             setOpen((o) => !o);
           }}
-          className="absolute right-1 top-1 flex h-8 w-8 items-center justify-center rounded-md text-[#6b6875] hover:bg-[#f3effa]"
+          className="absolute right-1 top-1.5 flex h-8 w-8 items-center justify-center rounded-md text-[#6b6875] hover:bg-[#f3effa]"
         >
           <ChevronDown className="h-4 w-4" aria-hidden />
         </button>

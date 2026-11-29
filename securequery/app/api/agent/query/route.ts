@@ -1,14 +1,10 @@
 import { NextResponse } from "next/server";
+import { upstreamBody, type QueryBody } from "@/lib/upstreamBody";
 
 const DEFAULT_AGENT_URL = "http://127.0.0.1:8000";
 
 export async function POST(request: Request) {
-  let body: {
-    question?: string;
-    dataset_id?: string;
-    conversation_history?: { role: string; content: string }[];
-    scope?: { column?: string; id?: string };
-  };
+  let body: QueryBody;
   try {
     body = await request.json();
   } catch {
@@ -33,13 +29,7 @@ export async function POST(request: Request) {
     const upstream = await fetch(`${base}/v1/query`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        dataset_id: datasetId,
-        question,
-        conversation_history: conversationHistory,
-        // Dropping this would silently turn a one-patient question into a cohort-wide one.
-        ...(body.scope ? { scope: body.scope } : {}),
-      }),
+      body: JSON.stringify(upstreamBody(body, question, datasetId, conversationHistory)),
       cache: "no-store",
     });
 

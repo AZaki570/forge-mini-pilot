@@ -50,8 +50,8 @@ export function HeaderBar() {
         <span className="whitespace-nowrap text-[13px] tabular-nums text-[#3d3a45]">
           {n.toLocaleString("en-US")} records, {vars} variables
         </span>
-        <span className="whitespace-nowrap text-[13px] text-[#0f766e]">
-          No LLM data access
+        <span className="whitespace-nowrap text-[13px] text-[#6b6875]">
+          Raw rows stay on the server
         </span>
       </div>
 
@@ -74,6 +74,7 @@ export function HeaderBar() {
         </div>
         <button
           type="button"
+          data-tour="import-button"
           onClick={openImportModal}
           className="flex h-10 shrink-0 items-center gap-2 rounded-lg border border-[#d4d0dd] bg-white px-4 text-[15px] text-[#1c1a22] hover:bg-[#f7f6fa]"
         >

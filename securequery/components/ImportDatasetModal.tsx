@@ -4,6 +4,7 @@ import { Check, ChevronDown, FileText, Upload, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useDataset } from "@/context/DatasetProvider";
 import type { PrepIssue } from "@/lib/types";
+import { DictionaryNotes } from "@/components/DictionaryNotes";
 import {
   DATA_DICTIONARY_TEMPLATE_CSV,
 } from "@/lib/dataDictionary";
@@ -57,6 +58,9 @@ export function ImportDatasetModal() {
   // Dictionary columns the person ticked for the model. null = use the one suggested from header names.
   const [dictInclude, setDictInclude] = useState<string[] | null>(null);
   const [acceptedIssueIds, setAcceptedIssueIds] = useState<string[]>([]);
+  // What the dictionary leaves unsaid: shown beside the data checks, or after a clean mount when there is something to say.
+  const [dictionaryNotes, setDictionaryNotes] = useState<string[]>([]);
+  const [mountedNotes, setMountedNotes] = useState<string[] | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -119,6 +123,8 @@ export function ImportDatasetModal() {
     setWritten({});
     setSkipDictionary(false);
     setDictMode(null);
+    setDictionaryNotes([]);
+    setMountedNotes(null);
   };
 
   const onClose = () => {
@@ -174,7 +180,13 @@ export function ImportDatasetModal() {
           issues: result.issues,
         });
         setAcceptedIssueIds([]);
+        setDictionaryNotes(result.dictionaryNotes);
         setNotice("Review the suggested fixes below. Unselected items will remain unchanged.");
+        return;
+      }
+      if (result.dictionaryNotes.length > 0) {
+        // Mounted. The dictionary leaves things unsaid: say so before closing, so it can be completed.
+        setMountedNotes(result.dictionaryNotes);
         return;
       }
       reset();
@@ -199,6 +211,8 @@ export function ImportDatasetModal() {
     ? "Write descriptions, then press Done"
     : needsChoice
       ? "Choose how to supply the dictionary above to continue"
+    : mountedNotes
+      ? "Mounted"
     : pendingImport
       ? `${acceptedIssueIds.length} of ${pendingImport.issues.length} fixes selected`
     : !cohortFile
@@ -218,10 +232,12 @@ export function ImportDatasetModal() {
         <div className="flex shrink-0 items-start justify-between gap-4 border-b border-[#eeebf3] px-6 pb-4 pt-5">
           <div>
             <h2 id="import-title" className="text-[20px] font-bold text-[#1c1a22]">
-              {pendingImport ? "Review Data Checks" : "Mount Cohort + Data Dictionary"}
+              {mountedNotes ? "Dataset Mounted" : pendingImport ? "Review Data Checks" : "Mount Cohort + Data Dictionary"}
             </h2>
             <p className="mt-1 text-[14px] text-[#55525e]">
-              {pendingImport
+              {mountedNotes
+                ? "The dataset is ready. The data dictionary leaves a few things unsaid."
+                : pendingImport
                 ? "Choose which suggested fixes to apply before analysis."
                 : "Both files are required. Then click Mount dataset."}
             </p>
@@ -237,9 +253,11 @@ export function ImportDatasetModal() {
         </div>
 
         <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto overscroll-contain px-6 py-5">
-          <StepTracker step={step} working={busy} />
+          <StepTracker step={mountedNotes ? 4 : step} working={busy} />
 
-          {pendingImport ? (
+          {mountedNotes ? (
+            <DictionaryNotes notes={mountedNotes} />
+          ) : pendingImport ? (
             <>
               {notice && (
                 <p
@@ -249,6 +267,7 @@ export function ImportDatasetModal() {
                   {notice}
                 </p>
               )}
+              <DictionaryNotes notes={dictionaryNotes} />
               <div className="flex items-center justify-between">
                 <span className="text-[13px] font-semibold text-[#1c1a22]">
                   {pendingImport.issues.length} suggested{" "}
@@ -408,6 +427,16 @@ export function ImportDatasetModal() {
         <div className="flex shrink-0 items-center justify-between gap-3 border-t border-[#eeebf3] bg-[#f7f6fa] px-6 py-4">
           <span className="text-[13px] text-[#6b6875]">{footerHint}</span>
           <div className="flex gap-2.5">
+            {mountedNotes ? (
+              <button
+                type="button"
+                onClick={onClose}
+                className="h-[42px] rounded-lg bg-[#4e2a84] px-[18px] text-[14px] font-semibold text-white hover:bg-[#3b1f66]"
+              >
+                Done
+              </button>
+            ) : (
+              <>
             <button
               type="button"
               onClick={onClose}
@@ -424,6 +453,8 @@ export function ImportDatasetModal() {
               {pendingImport ? <Check className="h-4 w-4" /> : <Upload className="h-4 w-4" />}
               {busy ? (readProgress !== null && readProgress < 1 ? `Reading file\u2026 ${Math.round(readProgress * 100)}%` : "Mounting\u2026") : pendingImport ? "Confirm and Mount" : "Mount Dataset"}
             </button>
+              </>
+            )}
           </div>
         </div>
       </div>

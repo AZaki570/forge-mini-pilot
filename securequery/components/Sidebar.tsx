@@ -49,7 +49,7 @@ export function Sidebar() {
         </div>
       </div>
 
-      <nav aria-label="Primary" className="flex-1 space-y-1 px-2 py-2.5">
+      <nav data-tour="sidebar-nav" aria-label="Primary" className="flex-1 space-y-1 px-2 py-2.5">
         {NAV.map(({ id, label, icon: Icon }) => {
           const active = nav === id;
           const badge =
@@ -61,6 +61,7 @@ export function Sidebar() {
           return (
             <a
               key={id}
+              data-tour={`nav-${id}`}
               href={`#${id}`}
               onClick={(event) => {
                 if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;

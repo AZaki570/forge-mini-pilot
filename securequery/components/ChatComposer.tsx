@@ -51,7 +51,7 @@ export function ChatComposer({
   const canSend = value.trim().length > 0 && !busy;
 
   return (
-    <div className="border-t border-[#e6e4eb] bg-white px-3 pb-3 pt-2.5">
+    <div data-tour="composer" className="border-t border-[#e6e4eb] bg-white px-3 pb-3 pt-2.5">
       {pins.length > 0 && (
         <div className="mb-2.5">
           <p className="mb-1 flex items-center gap-1 text-[12px] font-medium text-[#55525e]">

@@ -287,11 +287,12 @@ function VariableDetailCard({
   dataset: Dataset;
 }) {
   const shape = useMemo(() => detectVariableShape(dataset, entry.variable), [dataset, entry.variable]);
+  const repeatedRows = useMemo(() => getGrain(dataset).repeated, [dataset]);
   const isEmpty = (v: string | undefined) =>
     !v || v === "\u2014" || v === "-" || v === "Not in uploaded dictionary" || v === "Add row to dictionary CSV";
   const fields: [string, string | undefined][] = [
     ["Units / values", entry.unitsOrValues ?? entry.unit],
-    ["Level", entry.level],
+    ["Level", explainLevel(entry.level, repeatedRows)],
     ["CDISC SDTM domain", entry.cdiscDomain],
     ["Terminology", entry.terminology],
     ["Clinical unit", entry.unit],
@@ -599,4 +600,16 @@ function DateProfile({ shape }: { shape: DateShape }) {
       />
     </div>
   );
+}
+
+/** In a one-row-per-day table every column has a value on every row; say what that means for each level. */
+function explainLevel(level: string | undefined, repeatedRows: boolean): string | undefined {
+  if (!level || !repeatedRows) return level;
+  const key = level.trim().toLowerCase();
+  if (key.startsWith("patient")) return `${level}: one value per patient, repeated on each of their daily rows`;
+  if (key.startsWith("visit") || key.startsWith("stay") || key.startsWith("encounter")) {
+    return `${level}: one value per ICU stay, repeated on each daily row`;
+  }
+  if (key.startsWith("day")) return `${level}: recorded separately on each ICU day`;
+  return level;
 }

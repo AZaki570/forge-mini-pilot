@@ -3,7 +3,9 @@ export function formatValue(value: unknown): string {
   if (value === null || value === undefined || value === "") return "—";
   const n = typeof value === "number" ? value : null;
   if (n === null) return String(value);
-  if (!Number.isFinite(n)) return String(n);
+  if (Number.isNaN(n)) return "—";
+  if (!Number.isFinite(n)) return n > 0 ? "∞" : "-∞";
+  if (Object.is(n, -0)) return "0";
   if (Number.isInteger(n)) return n.toLocaleString("en-US");
   const abs = Math.abs(n);
   if (abs !== 0 && abs < 0.001) return n.toPrecision(2);

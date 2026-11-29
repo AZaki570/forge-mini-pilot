@@ -18,7 +18,7 @@ export function reasonForReport(cross: CrossCheckResult | null | undefined): str
 
 /** Rows to show for "what each method did": plain facts only. */
 export function describeMethod(method: NonNullable<CrossCheckResult["methods"]>[number]): string[] {
-  if (method.outcome === "failed") return [method.detail ?? "It could not produce an answer."];
+  if (method.outcome === "failed") return [(method.detail ?? "It could not produce an answer.").replace(/[.\s]+$/, "")];
   const facts: string[] = [];
   if (method.unit) facts.push(`counted ${method.unit}`);
   if (method.shape) facts.push(method.shape === "table" ? `returned a table (${method.rows ?? 0} rows)` : "returned a single value");

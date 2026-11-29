@@ -1,8 +1,11 @@
 "use client";
 
+import { ReusedNote } from "@/components/ReusedNote";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useDataset } from "@/context/DatasetProvider";
+import { InlineAnswer, SummaryTable } from "@/components/InlineAnswer";
 import { AnalysisChart } from "@/components/AnalysisChart";
+import { ChartTabs } from "@/components/ChartTabs";
 import { CodeBlock, ThemePicker } from "@/components/CodeBlock";
 import { surfaceStyle, useCodeTheme } from "@/lib/codeThemes";
 import { PythonCodePanel, type PythonSnippet } from "@/components/PythonCodePanel";
@@ -13,12 +16,16 @@ import { hasRealSql, primarySqlFromResult, stashSandboxDraft } from "@/lib/sandb
 import { formatSql, sqlLinesToText } from "@/lib/sqlFormat";
 import { suggestQuestions } from "@/lib/suggestedQuestions";
 import { downloadTextFile } from "@/lib/csv";
-import { formatValue, prettyLabel } from "@/lib/formatValue";
 import { friendlyAgentStatus, PIPELINE_STEPS, pipelineStepIndex } from "@/lib/agentProgressUi";
 import { ArrowDown } from "lucide-react";
 import { ChatComposer } from "@/components/ChatComposer";
+import { RichText } from "@/components/RichText";
 import { AnswerActions } from "@/components/AnswerActions";
-import { CannotVerifyCard, CheckedBadge, RateAnswer, UncheckedBadge } from "@/components/CrossCheckCards";
+import { CannotVerifyCard, CheckedBadge, GeneralAnswerBadge, RateAnswer, UncheckedBadge } from "@/components/CrossCheckCards";
+import { AnswerParts } from "@/components/AnswerParts";
+import { HowComputed } from "@/components/HowComputed";
+import { SummaryView } from "@/components/SummaryView";
+import { chooseSummaryView } from "@/lib/summaryView";
 import { canRate } from "@/lib/agentClient";
 import type {
   AnalysisResult,
@@ -51,6 +58,8 @@ export function AnalysisWorkspaceView() {
   const [panelChartKinds, setPanelChartKinds] = useState<
     Partial<Record<number, ChartKind>>
   >({});
+  // With several charts for one answer, one is shown at a time and the others sit behind tabs.
+  const [panelTab, setPanelTab] = useState(0);
   const [chartEngine, setChartEngine] = useState<ChartEngine>("echarts");
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -79,16 +88,20 @@ export function AnalysisWorkspaceView() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const newest = thread[thread.length - 1] ?? null;
-  // A new answer snaps the inspector back to it (adjust state during render).
+  // A general answer (no SQL, nothing to verify) never takes over the inspector: it keeps showing the last answer
+  // that has a query, and the thread keeps pointing at that one.
+  const newest = [...thread].reverse().find((m) => !isGeneralAnswer(m)) ?? null;
+  // A new checked answer snaps the inspector back to it (adjust state during render).
   if ((newest?.id ?? null) !== seenNewestId) {
     setSeenNewestId(newest?.id ?? null);
     setSelectedId(null);
   }
-  // The answer shown in the inspector: a chosen earlier turn, else the newest.
+  // The answer shown in the inspector: a chosen earlier turn, else the newest one with a query.
   const latest =
-    (selectedId && thread.find((m) => m.id === selectedId)) || newest;
+    (selectedId && thread.find((m) => m.id === selectedId && !isGeneralAnswer(m))) || newest;
   const viewingEarlier = latest !== null && latest !== newest;
+  const latestId = latest?.id ?? null;
+  useEffect(() => setPanelTab(0), [latestId]);
   const chartPanels: ChartViewSpec[] =
     latest?.chartViews && latest.chartViews.length > 0
       ? latest.chartViews
@@ -141,6 +154,10 @@ export function AnalysisWorkspaceView() {
   };
   const showJump = !atBottom && turnCount > seenCount;
 
+  const tabbed = chartPanels.length > 1;
+  const activePanel = Math.min(panelTab, Math.max(0, chartPanels.length - 1));
+  const shownPanels = tabbed ? [activePanel] : chartPanels.map((_, i) => i);
+
   const pythonSnippets: PythonSnippet[] = chartPanels.flatMap((panel, index) => {
     // Code arrives with the answer, or (the usual case) is built by the server when the Python tab asks for it.
     const hasCode = Boolean(panel.pythonCode || panel.pythonCodeSeaborn) && Boolean(panel.pythonKind);
@@ -163,9 +180,19 @@ export function AnalysisWorkspaceView() {
     ];
   });
   // The Python tab only exists for results with code; fall back if the viewed turn has none.
-  const activeTab: InspectorTab = inspectorTab === "python" && pythonSnippets.length === 0 ? "chart" : inspectorTab;
+  // A chart that only repeats the table is dropped when the answer arrives, so an answer may have none: then the
+  // Chart tab is not offered and the table is what opens.
+  const chartAvailable = chartPanels.length > 0 && (latest?.chartData.length ?? 0) > 0;
+  // Without a model-chosen chart, a summary view drawn from the table takes the Chart tab's place.
+  const summaryAvailable = !chartAvailable && !!latest && chooseSummaryView(latest.tableColumns, latest.tableRows) !== null;
+  const chartTabShown = chartAvailable || summaryAvailable;
+  const fallbackTab: InspectorTab = chartTabShown ? "chart" : "table";
+  const activeTab: InspectorTab =
+    (inspectorTab === "python" && pythonSnippets.length === 0) || (inspectorTab === "chart" && !chartTabShown)
+      ? fallbackTab
+      : inspectorTab;
   const tabs: { id: InspectorTab; label: string }[] = [
-    { id: "chart", label: "Chart" },
+    ...(chartTabShown ? [{ id: "chart" as const, label: "Chart" }] : []),
     { id: "table", label: "Data Table" },
     { id: "sql", label: "SQL Query" },
     ...(pythonSnippets.length > 0 ? [{ id: "python" as const, label: "Python" }] : []),
@@ -178,6 +205,13 @@ export function AnalysisWorkspaceView() {
     stuckRef.current = true;
     ask(trimmed);
     setInput("");
+  };
+
+  // Asking the same question again is a request for a new computation, not for the stored answer.
+  const onRerun = (q: string) => {
+    if (agentBusy) return;
+    stuckRef.current = true;
+    ask(q.trim(), { fresh: true });
   };
 
   // Stopping hands the question back, so nothing typed is lost.
@@ -224,6 +258,7 @@ export function AnalysisWorkspaceView() {
         <div className="relative flex min-h-0 flex-1 flex-col">
           <div
             ref={scrollRef}
+            data-tour="conversation"
             onScroll={onLogScroll}
             role="log"
             aria-live="polite"
@@ -256,13 +291,18 @@ export function AnalysisWorkspaceView() {
                 pinned={pins.some((p) => p.question === msg.question.trim())}
                 busy={agentBusy}
                 onTogglePin={() => togglePin(msg.question)}
-                onRetry={() => onSubmit(msg.question)}
+                onRetry={() => onRerun(msg.question)}
                 onEdit={() => editQuestion(msg.question)}
+                onRephrase={editQuestion}
                 active={msg.id === latest?.id}
-                onSelect={() => {
-                  setSelectedId(msg.id === newest?.id ? null : msg.id);
-                  setInspectorTab("chart");
-                }}
+                onSelect={
+                  isGeneralAnswer(msg)
+                    ? undefined
+                    : () => {
+                        setSelectedId(msg.id === newest?.id ? null : msg.id);
+                        setInspectorTab("chart"); // falls back to the table when this answer has no chart
+                      }
+                }
               />
             ))}
 
@@ -294,65 +334,18 @@ export function AnalysisWorkspaceView() {
           onStop={onStop}
           inputRef={inputRef}
           pins={pins}
-          suggestions={suggestions}
+          suggestions={thread.length === 0 && !pendingQuestion ? suggestions : []}
           onAsk={onSubmit}
           onUnpin={togglePin}
           pinsPersist={activeDataset?.remember === true}
         />
       </section>
 
-      <section className="flex min-h-[36rem] w-full min-w-0 flex-col bg-white lg:w-1/2">
+      <section data-tour="inspector" className="flex min-h-[36rem] w-full min-w-0 flex-col bg-white lg:w-1/2">
         <div className="flex items-center justify-between border-b border-[#e6e4eb] px-4 py-2">
           <h2 className="text-[14px] font-semibold text-[#1c1a22]">
             Verification inspector
           </h2>
-          {latest && (
-            <div className="flex flex-wrap items-center justify-end gap-2">
-              {chartPanels.length > 0 && (
-                <div className="flex gap-0.5 rounded-lg bg-[#f1ecf8] p-0.5" role="group" aria-label="Chart renderer">
-                  {([
-                    ["echarts", "ECharts"],
-                    ["plotly", "Plotly"],
-                  ] as const).map(([engine, label]) => (
-                    <button
-                      key={engine}
-                      type="button"
-                      aria-pressed={chartEngine === engine}
-                      onClick={() => setChartEngine(engine)}
-                      className={`rounded-md px-2.5 py-1 text-[12px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4e2a84] ${
-                        chartEngine === engine
-                          ? "bg-white font-semibold text-[#4e2a84] shadow-[0_1px_2px_rgba(78,42,132,0.15)]"
-                          : "text-[#55525e]"
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              )}
-              {chartPanels.length === 1 && chartPanels[0]!.compatibleCharts.length > 0 && (
-                <div className="flex flex-wrap gap-1" role="group" aria-label="Chart type">
-                  {chartPanels[0]!.compatibleCharts.map((k) => (
-                    <button
-                      key={k}
-                      type="button"
-                      aria-pressed={
-                        pickChartKind(chartPanels[0]!, chartKind ?? chartPanels[0]!.chartKind) === k
-                      }
-                      onClick={() => setChartKind(k)}
-                      className={`rounded-md border px-2.5 py-1 text-[12px] font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4e2a84] ${
-                        pickChartKind(chartPanels[0]!, chartKind ?? chartPanels[0]!.chartKind) === k
-                          ? "border-[#4e2a84] bg-[#4e2a84] text-white"
-                          : "border-[#e6e4eb] text-[#3d3a45] hover:border-[#c9b8e6]"
-                      }`}
-                    >
-                      {CHART_LABELS[k]}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
         </div>
 
         {viewingEarlier && latest && (
@@ -428,110 +421,123 @@ export function AnalysisWorkspaceView() {
           ) : activeTab === "chart" ? (
             <div className="flex min-h-0 flex-1 items-stretch justify-center">
               {chartPanels.length > 0 && latest.chartData.length > 0 ? (
-                <div
-                  className={
-                    chartPanels.length > 1
-                      ? "flex max-h-full w-full flex-1 flex-col gap-6 overflow-y-auto"
-                      : "flex w-full flex-1 flex-col"
-                  }
-                >
-                  {chartPanels.map((panel, index) => {
-                    const selectedForPanel =
-                      panelChartKinds[index] !== undefined &&
-                      panel.compatibleCharts.includes(panelChartKinds[index]!)
-                        ? panelChartKinds[index]!
-                        : chartPanels.length === 1
-                          ? (chartKind ?? panel.chartKind)
-                          : panel.chartKind;
-                    const effectiveChart = pickChartKind(
-                      panel,
-                      selectedForPanel,
-                    );
-                    const slice: AnalysisResult = {
-                      ...latest,
-                      chartKind: panel.chartKind,
-                      compatibleCharts: panel.compatibleCharts,
-                      chartXKey: panel.chartXKey,
-                      chartYKey: panel.chartYKey,
-                      chartSeriesKey: panel.chartSeriesKey,
-                      chartLowerKey: panel.chartLowerKey,
-                      chartUpperKey: panel.chartUpperKey,
-                      chartReferenceValue: panel.chartReferenceValue,
-                      chartLogScale: panel.chartLogScale,
-                      chartXLabel: panel.chartXLabel,
-                      chartYLabel: panel.chartYLabel,
-                      chartTitle: panel.chartTitle,
-                      chartDescription: panel.chartDescription,
-                    };
-                    return (
-                      <div
-                        key={`${panel.chartTitle ?? "chart"}-${index}`}
-                        className={
-                          chartPanels.length > 1
-                            ? "flex min-h-[360px] shrink-0 flex-col gap-2"
-                            : "flex min-h-0 flex-1 flex-col gap-2"
-                        }
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          {chartPanels.length > 1 && panel.chartTitle && (
-                            <p className="text-[12px] font-medium text-[#3d3a45]">
-                              {panel.chartTitle}
-                            </p>
-                          )}
-                          {chartPanels.length > 1 &&
-                            panel.compatibleCharts.length > 0 && (
+                <div className="flex w-full flex-1 flex-col gap-3">
+                  {tabbed && (
+                    <ChartTabs
+                      titles={chartPanels.map((panel) => panel.chartTitle ?? "")}
+                      active={activePanel}
+                      onSelect={setPanelTab}
+                    />
+                  )}
+                  <div
+                    id="chart-tabpanel"
+                    role={tabbed ? "tabpanel" : undefined}
+                    aria-labelledby={tabbed ? `chart-tab-${activePanel}` : undefined}
+                    className="flex w-full flex-1 flex-col"
+                  >
+                    {shownPanels.map((index) => {
+                      const panel = chartPanels[index]!;
+                      const selectedForPanel =
+                        panelChartKinds[index] !== undefined &&
+                        panel.compatibleCharts.includes(panelChartKinds[index]!)
+                          ? panelChartKinds[index]!
+                          : chartPanels.length === 1
+                            ? (chartKind ?? panel.chartKind)
+                            : panel.chartKind;
+                      const effectiveChart = pickChartKind(panel, selectedForPanel);
+                      const slice: AnalysisResult = {
+                        ...latest,
+                        chartKind: panel.chartKind,
+                        compatibleCharts: panel.compatibleCharts,
+                        chartXKey: panel.chartXKey,
+                        chartYKey: panel.chartYKey,
+                        chartSeriesKey: panel.chartSeriesKey,
+                        chartLowerKey: panel.chartLowerKey,
+                        chartUpperKey: panel.chartUpperKey,
+                        chartReferenceValue: panel.chartReferenceValue,
+                        chartLogScale: panel.chartLogScale,
+                        chartXLabel: panel.chartXLabel,
+                        chartYLabel: panel.chartYLabel,
+                        chartTitle: panel.chartTitle,
+                        chartDescription: panel.chartDescription,
+                      };
+                      return (
+                        <div
+                          key={`${panel.chartTitle ?? "chart"}-${index}`}
+                          className="flex min-h-0 flex-1 flex-col gap-3"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                            {panel.compatibleCharts.length > 1 ? (
                               <div
-                                className="flex flex-wrap gap-1"
+                                className="flex flex-wrap gap-0.5 rounded-lg bg-[#f1ecf8] p-0.5"
                                 role="group"
-                                aria-label={`Chart type panel ${index + 1}`}
+                                aria-label="Chart type"
                               >
                                 {panel.compatibleCharts.map((k) => (
                                   <button
                                     key={k}
                                     type="button"
-                                    aria-pressed={selectedForPanel === k}
+                                    aria-pressed={effectiveChart === k}
                                     onClick={() =>
-                                      setPanelChartKinds((prev) => ({
-                                        ...prev,
-                                        [index]: k,
-                                      }))
+                                      tabbed
+                                        ? setPanelChartKinds((prev) => ({ ...prev, [index]: k }))
+                                        : setChartKind(k)
                                     }
-                                    className={`rounded-md border px-2.5 py-1 text-[12px] font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4e2a84] ${
-                        selectedForPanel === k
-                          ? "border-[#4e2a84] bg-[#4e2a84] text-white"
-                          : "border-[#e6e4eb] text-[#3d3a45] hover:border-[#c9b8e6]"
-                      }`}
+                                    className={`rounded-md px-2.5 py-1 text-[12px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4e2a84] ${
+                                      effectiveChart === k
+                                        ? "bg-white font-semibold text-[#4e2a84] shadow-[0_1px_2px_rgba(78,42,132,0.15)]"
+                                        : "text-[#55525e] hover:text-[#1c1a22]"
+                                    }`}
                                   >
                                     {CHART_LABELS[k]}
                                   </button>
                                 ))}
                               </div>
+                            ) : (
+                              <span />
                             )}
-                        </div>
-                        <div
-                          className={
-                            chartPanels.length > 1
-                              ? "flex min-h-[320px] flex-1 items-center justify-center"
-                              : "flex min-h-[380px] flex-1 items-stretch justify-center"
-                          }
-                        >
-                          <div
-                            className={
-                              chartPanels.length > 1
-                                ? "mx-auto h-[320px] w-full max-w-4xl"
-                                : "mx-auto h-full min-h-[380px] w-full max-w-4xl"
-                            }
-                          >
-                            <AnalysisChart
-                              result={slice}
-                              chartKind={effectiveChart}
-                              engine={chartEngine}
-                            />
+                            <div className="flex items-center gap-1.5 text-[12px] text-[#6b6875]">
+                              <span id="chart-renderer-label">Drawn with</span>
+                              <div className="flex gap-0.5 rounded-lg bg-[#f1ecf8] p-0.5" role="group" aria-labelledby="chart-renderer-label">
+                                {([
+                                  ["echarts", "ECharts"],
+                                  ["plotly", "Plotly"],
+                                ] as const).map(([engine, label]) => (
+                                  <button
+                                    key={engine}
+                                    type="button"
+                                    aria-pressed={chartEngine === engine}
+                                    onClick={() => setChartEngine(engine)}
+                                    className={`rounded-md px-2.5 py-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4e2a84] ${
+                                      chartEngine === engine
+                                        ? "bg-white font-semibold text-[#4e2a84] shadow-[0_1px_2px_rgba(78,42,132,0.15)]"
+                                        : "text-[#55525e] hover:text-[#1c1a22]"
+                                    }`}
+                                  >
+                                    {label}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
                           </div>
+                          <div className="flex min-h-[380px] flex-1 items-stretch justify-center">
+                            <div className="mx-auto h-full min-h-[380px] w-full max-w-4xl">
+                              <AnalysisChart result={slice} chartKind={effectiveChart} engine={chartEngine} />
+                            </div>
+                          </div>
+                          {tabbed && panel.chartDescription && (
+                            <p className="mx-auto w-full max-w-4xl text-[12.5px] leading-relaxed text-[#55525e]">
+                              {panel.chartDescription}
+                            </p>
+                          )}
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : summaryAvailable ? (
+                <div className="w-full max-w-4xl">
+                  <SummaryView result={latest} large />
                 </div>
               ) : (
                 <p className="rounded-lg border border-dashed border-[#d4d0dd] bg-[#f7f6fa] p-6 text-center text-[13px] text-[#55525e]">
@@ -623,6 +629,7 @@ function AssistantMessageRow({
   active,
   hasChart,
   footer,
+  tourTarget,
 }: {
   children: ReactNode;
   label?: string;
@@ -630,11 +637,13 @@ function AssistantMessageRow({
   active?: boolean;
   hasChart?: boolean;
   footer?: ReactNode;
+  tourTarget?: string;
 }) {
   return (
     <div className="flex justify-start">
       <div className="min-w-0 max-w-[min(94%,36rem)]">
         <div
+          data-tour={tourTarget}
           className={`rounded-lg border bg-white px-4 py-3 ${
             active ? "border-[#4e2a84] ring-1 ring-[#4e2a84]" : "border-[#e6e4eb]"
           }`}
@@ -689,6 +698,11 @@ function AssistantLoadingBubble({
 
 const OFFLINE_SUFFIX = " (SQL agent unavailable, local deterministic parser used.)";
 
+/** A general answer comes from the model alone: no SQL, no check, so there is nothing for the inspector to show. */
+function isGeneralAnswer(msg: AnalysisResult): boolean {
+  return msg.crossCheck?.category === "general_answer";
+}
+
 function ChatTurn({
   msg,
   active,
@@ -697,6 +711,7 @@ function ChatTurn({
   onTogglePin,
   onRetry,
   onEdit,
+  onRephrase,
   onSelect,
 }: {
   msg: AnalysisResult;
@@ -706,12 +721,15 @@ function ChatTurn({
   onTogglePin: () => void;
   onRetry: () => void;
   onEdit: () => void;
-  onSelect: () => void;
+  onRephrase: (question: string) => void;
+  onSelect?: () => void;
 }) {
   const offline = msg.interpretation.endsWith(OFFLINE_SUFFIX);
   const interpretation = offline
     ? msg.interpretation.slice(0, -OFFLINE_SUFFIX.length)
     : msg.interpretation;
+  // No model-chosen chart: the table gets a summary view instead (a heat-table replaces the plain table).
+  const summary = msg.compatibleCharts.length === 0 ? chooseSummaryView(msg.tableColumns, msg.tableRows) : null;
 
   return (
     <div className="space-y-3">
@@ -719,7 +737,8 @@ function ChatTurn({
       <AssistantMessageRow
         onSelect={onSelect}
         active={active}
-        hasChart={msg.chartData.length > 0}
+        hasChart={msg.chartData.length > 0 && msg.compatibleCharts.length > 0}
+        tourTarget={active ? "answer" : undefined}
         footer={
           <AnswerActions
             msg={msg}
@@ -738,23 +757,38 @@ function ChatTurn({
           <>
             {msg.crossCheck?.status === "agreed" ? <CheckedBadge /> : null}
             {msg.crossCheck?.category === "switched_off" ? <UncheckedBadge /> : null}
+            {msg.crossCheck?.category === "general_answer" ? <GeneralAnswerBadge /> : null}
             <h3 className="mb-1.5 text-[15px] font-semibold leading-snug text-[#1c1a22]">
               {msg.headline}
             </h3>
-            <p className="mb-3 text-[14px] leading-relaxed text-[#3d3a45]">
-              {interpretation}
-            </p>
+            {msg.reused ? <ReusedNote reused={msg.reused} onRerun={onRetry} busy={busy} /> : null}
+            {msg.crossCheck?.category === "general_answer" ? (
+              <RichText text={interpretation} className="mb-3" />
+            ) : (
+              <p className="mb-3 whitespace-pre-line text-[14px] leading-relaxed text-[#3d3a45]">
+                {interpretation}
+              </p>
+            )}
             {offline && (
               <span className="mb-3 inline-block rounded-full bg-[#fef3c7] px-2.5 py-0.5 text-[12px] font-semibold text-[#92400e]">
                 Offline mode · computed in your browser
               </span>
             )}
-            <InlineAnswer result={msg} />
-            <AssumptionsList items={msg.assumptions} />
+            {summary?.kind === "heat" ? (
+              <SummaryView result={msg} />
+            ) : (
+              <>
+                <InlineAnswer result={msg} />
+                {summary ? <SummaryView result={msg} /> : null}
+              </>
+            )}
+            <HowComputed info={msg.howComputed} />
+            <AssumptionsList items={msg.howComputed?.assumptions.length ? undefined : msg.assumptions} />
             <ResultMeta msg={msg} />
             {canRate(msg) ? <RateAnswer msg={msg} /> : null}
           </>
         )}
+        <AnswerParts parts={msg.parts} onRephrase={onRephrase} />
       </AssistantMessageRow>
     </div>
   );
@@ -772,7 +806,6 @@ function resultToCsv(result: AnalysisResult): string {
   return lines.join("\n");
 }
 
-const INLINE_ROWS = 8;
 
 function AssumptionsList({ items }: { items?: string[] }) {
   if (!items || items.length === 0) return null;
@@ -803,64 +836,6 @@ function ResultMeta({ msg }: { msg: AnalysisResult }) {
   return <p className="border-t border-[#eeebf3] pt-2 text-[12px] text-[#6b6875]">{parts.join(" · ")}</p>;
 }
 
-/** The answer itself, in the chat reply: one value shown large, several rows as a short table. */
-function InlineAnswer({ result }: { result: AnalysisResult }) {
-  const { tableColumns, tableRows } = result;
-  if (tableRows.length === 0 || tableColumns.length === 0) return null;
-  if (tableRows.length === 1 && tableColumns.length === 1) {
-    return (
-      <div className="mb-3 rounded-lg border border-[#e6e4eb] bg-[#f7f6fa] px-4 py-3">
-        <p className="text-[12px] font-semibold uppercase tracking-wide text-[#6b6875]">
-          {/[()]/.test(tableColumns[0]) || tableColumns[0] === "Answer" ? "Result" : prettyLabel(tableColumns[0])}
-        </p>
-        <p className="text-[28px] font-semibold tabular-nums text-[#1c1a22]">
-          {formatValue(tableRows[0][tableColumns[0]])}
-        </p>
-      </div>
-    );
-  }
-  const shown = tableRows.slice(0, INLINE_ROWS);
-  const hidden = tableRows.length - shown.length;
-  return (
-    <div className="mb-3">
-      <SummaryTable result={{ ...result, tableRows: shown }} />
-      {hidden > 0 ? (
-        <p className="mt-1.5 text-[12px] text-[#6b6875]">
-          Showing {shown.length} of {tableRows.length} rows. Open the inspector for the full table.
-        </p>
-      ) : null}
-    </div>
-  );
-}
-
-function SummaryTable({ result }: { result: AnalysisResult }) {
-  return (
-    <div className="overflow-x-auto rounded-lg border border-[#e6e4eb]">
-      <table className="w-full text-left text-[13px]">
-        <thead className="bg-[#f7f6fa]">
-          <tr>
-            {result.tableColumns.map((c) => (
-              <th key={c} scope="col" className="px-3 py-2 text-[12px] font-semibold text-[#55525e]">
-                {prettyLabel(c)}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {result.tableRows.map((row, rowIndex) => (
-            <tr key={rowIndex} className="border-t border-[#eeebf3] even:bg-[#f7f6fa]">
-              {result.tableColumns.map((c) => (
-                <td key={c} className="px-3 py-2 tabular-nums text-[#1c1a22]">
-                  {formatValue(row[c])}
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
 
 function MethodologyPanel({ result }: { result: AnalysisResult }) {
   const rows = [

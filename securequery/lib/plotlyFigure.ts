@@ -98,9 +98,9 @@ function buildKaplanMeierFigure(
       paper_bgcolor: "#ffffff",
       plot_bgcolor: "#ffffff",
       font: { family: CHART_FONT, size: 12, color: CHART_MUTED },
-      margin: { l: 56, r: 24, t: result.chartTitle ? 56 : 28, b: 48, pad: 4 },
+      margin: { l: 56, r: 24, t: result.chartTitle ? 56 : 28, b: groups.length > 1 ? 96 : 48, pad: 4 },
       showlegend: groups.length > 1,
-      legend: { orientation: "h", y: -0.2, x: 0.5, xanchor: "center" },
+      legend: { orientation: "h", y: -0.34, x: 0.5, xanchor: "center", yanchor: "top" },
       hovermode: "x unified",
       xaxis: {
         title: { text: prettyLabel(result.chartXLabel ?? chartXKey), standoff: 12 },
@@ -185,9 +185,9 @@ function buildForestFigure(result: AnalysisResult): { data: Data[]; layout: Part
       paper_bgcolor: "#ffffff",
       plot_bgcolor: "#ffffff",
       font: { family: CHART_FONT, size: 12, color: CHART_MUTED },
-      margin: { l: 24, r: 24, t: result.chartTitle ? 56 : 28, b: 48, pad: 4 },
+      margin: { l: 24, r: 24, t: result.chartTitle ? 56 : 28, b: groups.length > 1 ? 96 : 48, pad: 4 },
       showlegend: groups.length > 1,
-      legend: { orientation: "h", y: -0.2, x: 0.5, xanchor: "center" },
+      legend: { orientation: "h", y: -0.34, x: 0.5, xanchor: "center", yanchor: "top" },
       hoverlabel: { bgcolor: "#ffffff", bordercolor: "#e6e4eb", font: { color: CHART_INK, size: 12 } },
       xaxis: {
         title: { text: prettyLabel(result.chartXLabel ?? chartXKey), standoff: 12 },
@@ -376,7 +376,7 @@ export function buildPlotlyFigure(
     showlegend:
       effectiveChart !== "HEATMAP" &&
       (groups.length > 1 || effectiveChart === "PIE" || effectiveChart === "DONUT"),
-    legend: { orientation: "h", y: -0.18, x: 0.5, xanchor: "center" },
+    legend: { orientation: "h", y: -0.34, x: 0.5, xanchor: "center", yanchor: "top" },
     hoverlabel: { bgcolor: "#ffffff", bordercolor: "#e6e4eb", font: { color: CHART_INK, size: 12 } },
     hovermode: effectiveChart === "SCATTER" ? "closest" : "x unified",
     barmode: isStacked ? "stack" : "group",

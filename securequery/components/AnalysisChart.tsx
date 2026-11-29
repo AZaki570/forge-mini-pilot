@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Download } from "lucide-react";
 import { buildEChartsOption } from "@/lib/echartsOptions";
 import { CHART_LABELS } from "@/lib/chartLabels";
@@ -52,6 +52,16 @@ export function AnalysisChart({
   const plot = useRef<(() => Promise<string>) | null>(null);
   const [exporting, setExporting] = useState(false);
   const [failed, setFailed] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const el = box.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    setWidth(el.clientWidth);
+    const watcher = new ResizeObserver(() => setWidth(el.clientWidth));
+    watcher.observe(el);
+    return () => watcher.disconnect();
+  }, []);
 
   if (result.chartData.length === 0) return null;
 
@@ -75,7 +85,7 @@ export function AnalysisChart({
   };
 
   return (
-    <div className="group relative h-full w-full">
+    <div ref={box} className="group relative h-full w-full">
       <div
         className="h-full w-full"
         role="img"
@@ -91,7 +101,7 @@ export function AnalysisChart({
           />
         ) : (
           <ReactECharts
-            option={buildEChartsOption(result, chartKind)}
+            option={buildEChartsOption(result, chartKind, { titleWidth: width > 0 ? Math.max(120, width - 96) : undefined })}
             notMerge
             opts={{ renderer: "canvas" }}
             style={{ width: "100%", height: "100%" }}

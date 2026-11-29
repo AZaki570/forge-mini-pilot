@@ -24,6 +24,15 @@ export function UncheckedBadge() {
   );
 }
 
+/** Shown on an answer the model wrote without running SQL (an explanation, a definition): it was not checked against the data. */
+export function GeneralAnswerBadge() {
+  return (
+    <p className="mb-2 inline-flex items-center rounded-full border border-[#e6e4eb] bg-[#f7f6fa] px-2.5 py-0.5 text-[12px] font-medium text-[#55525e]">
+      General answer · not checked against the data
+    </p>
+  );
+}
+
 type RatingState = "idle" | "sending" | "up" | "down" | "failed";
 
 const RATING_MESSAGE: Record<RatingState, string> = {

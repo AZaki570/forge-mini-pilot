@@ -92,7 +92,15 @@ export function buildConversationHistory(
   excludeQuestion?: string,
 ): ConversationTurnPayload[] {
   const turns: ConversationTurnPayload[] = [];
+  const hasSql = (msg: AnalysisResult) => {
+    const text = msg.sql?.trim() ?? "";
+    return text !== "" && text !== "-- query not run" && text !== "-- no sql returned";
+  };
   const recent = priorThread.slice(-6);
+  // General answers carry no SQL. Several in a row must not push the last query out of the history: a follow-up
+  // such as "now only for women" still needs it.
+  const lastWithSql = [...priorThread].reverse().find(hasSql);
+  if (lastWithSql && !recent.includes(lastWithSql)) recent.unshift(lastWithSql);
   for (const msg of recent) {
     const q = msg.question.trim();
     if (!q) continue;
@@ -222,6 +230,8 @@ interface DatasetContextValue {
     datasetId: string;
     confirmationRequired: boolean;
     issues: PrepIssue[];
+    /** What the data dictionary leaves unsaid, to show beside the data checks. */
+    dictionaryNotes: string[];
   }>;
   nav: NavView;
   setNav: (v: NavView) => void;
@@ -239,7 +249,7 @@ interface DatasetContextValue {
   agentBusy: boolean;
   agentProgress: { message: string; phase: string } | null;
   pendingQuestion: string | null;
-  ask: (question: string) => Promise<void>;
+  ask: (question: string, options?: { fresh?: boolean }) => Promise<void>;
   /** Cancels the analysis in flight; nothing is added to the conversation. */
   stopAsk: () => void;
   /** Mounts the active cohort on the SQL service if needed. Throws "DATA_REVIEW_REQUIRED" when fixes await review. */
@@ -552,7 +562,7 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
       // Clean data mounts straight away.
       const decision = decideImport(response);
       if (!decision.mount) {
-        return { warnings, datasetId, confirmationRequired: true, issues: decision.issues };
+        return { warnings, datasetId, confirmationRequired: true, issues: decision.issues, dictionaryNotes: decision.notes };
       }
 
       const confirmedDataset = applyConfirmedIssues(
@@ -563,7 +573,7 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
       const mountedDataset = { ...confirmedDataset, prepReviewed: true };
       mountDataset(mountedDataset);
       lastSyncedId.current = datasetId;
-      return { warnings, datasetId, confirmationRequired: false, issues: decision.issues };
+      return { warnings, datasetId, confirmationRequired: false, issues: decision.issues, dictionaryNotes: decision.notes };
     },
     [mountDataset],
   );
@@ -577,7 +587,7 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
   }, [activeDataset]);
 
   const ask = useCallback(
-    async (question: string) => {
+    async (question: string, options: { fresh?: boolean } = {}) => {
       const trimmed = question.trim();
       if (!trimmed || !activeDataset) return;
 
@@ -605,7 +615,7 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
             trimmed,
             (message, phase) => setAgentProgress({ message, phase }),
             history,
-            { signal: controller.signal },
+            { signal: controller.signal, fresh: options.fresh },
           );
         let result;
         try {

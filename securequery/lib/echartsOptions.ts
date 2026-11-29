@@ -27,7 +27,12 @@ const TOOLTIP = {
   extraCssText: "box-shadow:0 8px 24px rgba(17,24,39,.12);border-radius:8px;",
 };
 
-function baseTitle(result: AnalysisResult) {
+export interface ChartLayoutHints {
+  /** Pixels the title may use before it is cut with an ellipsis (the chart's width minus the PNG button). */
+  titleWidth?: number;
+}
+
+function baseTitle(result: AnalysisResult, hints: ChartLayoutHints = {}) {
   return result.chartTitle
     ? {
         text: result.chartTitle,
@@ -38,6 +43,7 @@ function baseTitle(result: AnalysisResult) {
           fontWeight: 600,
           color: CHART_INK,
           fontFamily: CHART_FONT,
+          ...(hints.titleWidth ? { width: hints.titleWidth, overflow: "truncate" as const } : {}),
         },
       }
     : undefined;
@@ -46,7 +52,7 @@ function baseTitle(result: AnalysisResult) {
 const valueFmt = (v: unknown) =>
   typeof v === "number" ? formatNumber(v) : String(v ?? "—");
 
-function commonOptions(result: AnalysisResult) {
+function commonOptions(result: AnalysisResult, hints: ChartLayoutHints = {}) {
   return {
     animation: true,
     animationDuration: 600,
@@ -54,11 +60,11 @@ function commonOptions(result: AnalysisResult) {
     aria: { enabled: true },
     color: CHART_COLORS,
     textStyle: { fontFamily: CHART_FONT, color: CHART_MUTED },
-    title: baseTitle(result),
+    title: baseTitle(result, hints),
   };
 }
 
-function buildKaplanMeierOption(result: AnalysisResult): EChartsOption {
+function buildKaplanMeierOption(result: AnalysisResult, hints: ChartLayoutHints = {}): EChartsOption {
   const { chartData, chartXKey, chartYKey, chartSeriesKey } = result;
   const groups = chartSeriesKey
     ? [...new Set(chartData.map((row) => String(row[chartSeriesKey] ?? "Unspecified")))]
@@ -123,7 +129,7 @@ function buildKaplanMeierOption(result: AnalysisResult): EChartsOption {
   });
 
   return {
-    ...commonOptions(result),
+    ...commonOptions(result, hints),
     tooltip: { ...TOOLTIP, trigger: "axis", valueFormatter: valueFmt },
     legend:
       groups.length > 1
@@ -153,7 +159,7 @@ function buildKaplanMeierOption(result: AnalysisResult): EChartsOption {
   };
 }
 
-function buildForestOption(result: AnalysisResult): EChartsOption {
+function buildForestOption(result: AnalysisResult, hints: ChartLayoutHints = {}): EChartsOption {
   const { chartData, chartXKey, chartYKey, chartSeriesKey } = result;
   const lowerKey = result.chartLowerKey;
   const upperKey = result.chartUpperKey;
@@ -223,7 +229,7 @@ function buildForestOption(result: AnalysisResult): EChartsOption {
   });
 
   return {
-    ...commonOptions(result),
+    ...commonOptions(result, hints),
     tooltip: { ...TOOLTIP, trigger: "item" },
     legend:
       groups.length > 1
@@ -256,9 +262,10 @@ function buildForestOption(result: AnalysisResult): EChartsOption {
 export function buildEChartsOption(
   result: AnalysisResult,
   chartKind: ChartKind,
+  hints: ChartLayoutHints = {},
 ): EChartsOption {
-  if (chartKind === "KAPLAN_MEIER") return buildKaplanMeierOption(result);
-  if (chartKind === "FOREST") return buildForestOption(result);
+  if (chartKind === "KAPLAN_MEIER") return buildKaplanMeierOption(result, hints);
+  if (chartKind === "FOREST") return buildForestOption(result, hints);
 
   const { chartData, chartXKey, chartYKey } = result;
   const chartSeriesKey = resolveSeriesKey(result);
@@ -280,9 +287,10 @@ export function buildEChartsOption(
   const yName = prettyLabel(result.chartYLabel ?? chartYKey);
   const hasTitle = Boolean(result.chartTitle);
   const topPad = hasTitle ? 56 : 28;
-  const common = commonOptions(result);
+  const common = commonOptions(result, hints);
 
   if (isPie) {
+    const manySlices = chartData.length > 8;
     return {
       ...common,
       tooltip: {
@@ -290,20 +298,30 @@ export function buildEChartsOption(
         trigger: "item",
         valueFormatter: valueFmt,
       },
-      legend: { bottom: 0, type: "scroll", icon: "circle", itemWidth: 8, itemHeight: 8 },
+      // Few slices: each is named on the chart, so a legend would only repeat it. Many slices: a legend, no labels.
+      legend: manySlices ? { bottom: 0, type: "scroll", icon: "circle", itemWidth: 8, itemHeight: 8 } : undefined,
       series: [
         {
           type: "pie",
-          radius: isDonut ? ["48%", "72%"] : "70%",
-          center: ["50%", hasTitle ? "50%" : "46%"],
+          radius: isDonut ? ["30%", "46%"] : "46%",
+          center: ["50%", hasTitle ? "56%" : "50%"],
+          avoidLabelOverlap: true,
           itemStyle: { borderColor: "#fff", borderWidth: 2, borderRadius: 6 },
           label: {
+            show: !manySlices,
             formatter: "{b}\n{d}%",
             fontSize: 12,
             color: CHART_INK,
             lineHeight: 16,
+            // anchored to the chart's left and right edges, so a long name is cut with an ellipsis, never off the canvas
+            alignTo: "edge" as const,
+            edgeDistance: 8,
+            bleedMargin: 12,
+            width: 104,
+            overflow: "truncate",
           },
-          labelLine: { length: 12, length2: 10 },
+          labelLine: { show: !manySlices, length: 10, length2: 10, maxSurfaceAngle: 80 },
+          labelLayout: { hideOverlap: true },
           data: chartData.map((row) => ({
             name: String(row[chartXKey] ?? ""),
             value: toNumber(row[chartYKey]) ?? 0,
@@ -330,17 +348,20 @@ export function buildEChartsOption(
     const heatValues = heatData.map((cell) => cell[2]);
     const heatMin = heatValues.length > 0 ? Math.min(...heatValues) : 0;
     const heatMax = heatValues.length > 0 ? Math.max(...heatValues) : 1;
+    const heatLabels = xValues.map((value) => String(value ?? ""));
+    const heatTilt = heatLabels.length > 6 || heatLabels.some((text) => text.length > 8);
     return {
       ...common,
       tooltip: { ...TOOLTIP, position: "top" },
-      grid: { top: topPad, right: 24, bottom: 64, left: 16, containLabel: true },
+      grid: { top: topPad, right: 24, bottom: heatTilt ? 124 : 92, left: 16, containLabel: true },
       xAxis: {
         type: "category",
         data: xValues.map((value) => String(value ?? "")),
         splitArea: { show: true },
         axisLine: AXIS_LINE,
         axisTick: { show: false },
-        axisLabel: { fontSize: 12, color: CHART_MUTED },
+        // every column keeps its name: long names are tilted and shortened rather than dropped
+        axisLabel: { fontSize: 12, color: CHART_MUTED, hideOverlap: heatLabels.length > 24, width: 110, overflow: "truncate", rotate: heatTilt ? 30 : 0 },
       },
       yAxis: {
         type: "category",
@@ -356,9 +377,11 @@ export function buildEChartsOption(
         calculable: false,
         orient: "horizontal",
         left: "center",
-        bottom: 8,
+        bottom: 10,
         itemWidth: 12,
         itemHeight: 140,
+        text: [formatNumber(heatMax), formatNumber(heatMin)],
+        textGap: 8,
         textStyle: { color: CHART_MUTED, fontSize: 11 },
         inRange: { color: ["#eaf2fc", "#86b6ef", "#1f4f8f"] },
       },
@@ -389,7 +412,14 @@ export function buildEChartsOption(
   const legend = multi
     ? { bottom: 0, type: "scroll" as const, icon: "circle", itemWidth: 8, itemHeight: 8 }
     : undefined;
-  const bottomPad = multi ? 64 : 40;
+  const labelText = xValues.map((value) => String(value ?? ""));
+  const longestLabel = labelText.reduce((longest, text) => Math.max(longest, text.length), 0);
+  // Long or many category labels are tilted so they never run into each other (or into the axis title below).
+  const tiltLabels =
+    !(isScatter && numericX) &&
+    (xValues.length > 8 || (xValues.length >= 3 && longestLabel > 10) || longestLabel > 18);
+  // Tilted labels name each category themselves, so the axis title would only crowd them: it is left out then.
+  const bottomPad = (multi ? 76 : 48) + (tiltLabels ? 26 : 0);
 
   const valueAxis = {
     type: "value" as const,
@@ -401,6 +431,8 @@ export function buildEChartsOption(
     axisLine: { show: false },
     axisTick: { show: false },
     splitLine: { lineStyle: { color: CHART_GRID } },
+    // Room above the tallest value so its label never touches the axis title or the chart edge.
+    boundaryGap: [0, "14%"] as [number, string],
   };
 
   if (isHorizontal && !isScatter) {
@@ -409,7 +441,7 @@ export function buildEChartsOption(
       tooltip: { ...TOOLTIP, trigger: "axis", axisPointer: { type: "shadow" }, valueFormatter: valueFmt },
       legend,
       grid: { top: topPad, right: 48, bottom: bottomPad - 8, left: 16, containLabel: true },
-      xAxis: { ...valueAxis, name: yName, nameLocation: "middle", nameGap: 30, nameTextStyle: { color: CHART_MUTED, fontSize: 12 } },
+      xAxis: { ...valueAxis, name: yName, nameLocation: "middle", nameGap: 34, nameTextStyle: { color: CHART_MUTED, fontSize: 12 } },
       yAxis: {
         type: "category",
         data: xValues.map((value) => String(value ?? "")),
@@ -433,8 +465,9 @@ export function buildEChartsOption(
           }),
           itemStyle: { color: CHART_COLORS[index % CHART_COLORS.length], borderRadius: [0, 6, 6, 0] },
           label: showValueLabels
-            ? { show: true, position: "right" as const, fontSize: 12, color: CHART_INK, formatter: (p: { value?: unknown }) => valueFmt(p.value) }
+            ? { show: true, position: "right" as const, fontSize: 12, color: CHART_INK, textBorderColor: "#ffffff", textBorderWidth: 3, formatter: (p: { value?: unknown }) => valueFmt(p.value) }
             : undefined,
+          labelLayout: { hideOverlap: true },
           emphasis: { focus: "series" as const },
         };
       }),
@@ -477,9 +510,10 @@ export function buildEChartsOption(
         itemStyle: { color, borderColor: "#fff", borderWidth: 2 },
         lineStyle: { width: 3, color },
         areaStyle: isArea ? { color, opacity: 0.16 } : undefined,
-        label: showValueLabels
-          ? { show: true, position: "top" as const, fontSize: 12, color: CHART_INK, formatter: (p: { value?: unknown }) => valueFmt(p.value) }
+        label: showValueLabels && xValues.length <= 8
+          ? { show: true, position: "top" as const, distance: 10, fontSize: 12, color: CHART_INK, textBorderColor: "#ffffff", textBorderWidth: 3, formatter: (p: { value?: unknown }) => valueFmt(p.value) }
           : undefined,
+        labelLayout: { hideOverlap: true },
         emphasis: { focus: "series" as const },
       };
     }
@@ -495,8 +529,9 @@ export function buildEChartsOption(
         borderRadius: isStacked ? 0 : [6, 6, 0, 0],
       },
       label: showValueLabels
-        ? { show: true, position: "top" as const, fontSize: 12, color: CHART_INK, formatter: (p: { value?: unknown }) => valueFmt(p.value) }
+        ? { show: true, position: "top" as const, fontSize: 12, color: CHART_INK, textBorderColor: "#ffffff", textBorderWidth: 3, formatter: (p: { value?: unknown }) => valueFmt(p.value) }
         : undefined,
+      labelLayout: { hideOverlap: true },
       emphasis: { focus: "series" as const },
     };
   });
@@ -505,29 +540,34 @@ export function buildEChartsOption(
     ...common,
     tooltip: { ...TOOLTIP, trigger: isScatter ? "item" : "axis", valueFormatter: valueFmt },
     legend,
-    grid: { top: topPad + 8, right: 24, bottom: bottomPad, left: 16, containLabel: true },
+    // a tilted first label reaches left of its category, so the plot starts further in
+    grid: { top: topPad + 8, right: 24, bottom: bottomPad, left: tiltLabels ? 56 : 16, containLabel: true },
     xAxis: {
       type: isScatter && numericX ? "value" : "category",
-      name: xName,
+      name: tiltLabels ? undefined : xName,
       nameLocation: "middle",
-      nameGap: 32,
+      nameGap: 36,
       nameTextStyle: { color: CHART_MUTED, fontSize: 12 },
-      data: isScatter && numericX ? undefined : xValues.map((value) => String(value ?? "")),
+      // points start inside the axis rather than on its edge, so the first and last labels are not cut off
+      ...(isScatter && numericX ? {} : { boundaryGap: true }),
+      data: isScatter && numericX ? undefined : labelText,
       axisLabel: {
         fontSize: 12,
         color: CHART_MUTED,
-        hideOverlap: true,
-        rotate: xValues.length > 8 ? 30 : 0,
+        // A name is never dropped to make room: tilting is tried first, dropping only with very many categories.
+        hideOverlap: xValues.length > 24 || !tiltLabels,
+        rotate: tiltLabels ? 30 : 0,
+        ...(isScatter && numericX ? {} : { width: 110, overflow: "truncate" as const }),
       },
       axisLine: AXIS_LINE,
       axisTick: { show: false },
       splitLine: { show: false },
-    },
+    } as EChartsOption["xAxis"],
     yAxis: {
       ...valueAxis,
       name: yName,
       nameLocation: "end",
-      nameGap: 14,
+      nameGap: 16,
       nameTextStyle: { color: CHART_MUTED, fontSize: 12, align: "left" },
     },
     series,
