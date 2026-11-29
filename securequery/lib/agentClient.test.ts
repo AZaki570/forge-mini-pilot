@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mapAgentResultToAnalysis, scopeApplied, type FinalResultPayload } from "./agentClient";
+import { canRate, mapAgentResultToAnalysis, scopeApplied, type FinalResultPayload } from "./agentClient";
 
 function result(
   overrides: Partial<FinalResultPayload> = {},
@@ -36,7 +36,20 @@ function result(
 
 describe("mapAgentResultToAnalysis", () => {
   it("preserves chart keys and avoids grouped pie charts that drop the series", () => {
-    const mapped = mapAgentResultToAnalysis(result(), "Compare average age by sex and unit");
+    const base = result();
+    const payload = result({
+      data: {
+        ...base.data!,
+        rows: [
+          { sex: "Female", mean_age: 66.2, unit: "A" },
+          { sex: "Male", mean_age: 61.4, unit: "A" },
+          { sex: "Female", mean_age: 58.9, unit: "B" },
+          { sex: "Male", mean_age: 63.7, unit: "B" },
+        ],
+        row_count: 4,
+      },
+    });
+    const mapped = mapAgentResultToAnalysis(payload, "Compare average age by sex and unit");
 
     expect(mapped.taskType).toBe("both");
     expect(mapped.chartKind).toBe("BAR");
@@ -45,7 +58,7 @@ describe("mapAgentResultToAnalysis", () => {
     expect(mapped.chartXKey).toBe("sex");
     expect(mapped.chartYKey).toBe("mean_age");
     expect(mapped.chartSeriesKey).toBe("unit");
-    expect(mapped.chartData).toHaveLength(2);
+    expect(mapped.chartData).toHaveLength(4);
   });
 
   it("keeps tabular-only presentation as data without enabling a chart", () => {
@@ -103,8 +116,10 @@ describe("mapAgentResultToAnalysis", () => {
         rows: [
           { day: 1, mean_age: 64 },
           { day: 2, mean_age: 65 },
+          { day: 3, mean_age: 67 },
+          { day: 4, mean_age: 70 },
         ],
-        row_count: 2,
+        row_count: 4,
         truncated: false,
       },
     });
@@ -272,5 +287,73 @@ describe("scopeApplied", () => {
     expect(scopeApplied(asked, undefined)).toBe(false); // older backend ignored the field
     expect(scopeApplied(asked, null)).toBe(false);
     expect(scopeApplied(asked, { column: "patient_id", id: "P2" })).toBe(false);
+  });
+});
+
+describe("charts that add nothing are left out", () => {
+  const payload = (values: number[], presentationType: "bar" | "pie" = "bar") =>
+    result({
+      presentation: { type: presentationType, x_axis: "sex", y_axis: "mean_age" },
+      data: {
+        columns: [
+          { key: "sex", label: "Group", data_type: "string" },
+          { key: "mean_age", label: "Rate", data_type: "number" },
+        ],
+        rows: values.map((v, i) => ({ sex: `g${i}`, mean_age: v })),
+        row_count: values.length,
+        truncated: false,
+      },
+    });
+
+  it("shows no chart for 100, 0, 0 but keeps the table", () => {
+    const mapped = mapAgentResultToAnalysis(payload([100, 0, 0]), "q");
+    expect(mapped.compatibleCharts).toEqual([]);
+    expect(mapped.chartViews).toBeUndefined();
+    expect(mapped.tableRows).toHaveLength(3);
+  });
+
+  it("still shows a chart that compares real values", () => {
+    const mapped = mapAgentResultToAnalysis(payload([100, 40, 0, 15]), "q");
+    expect(mapped.compatibleCharts.length).toBeGreaterThan(0);
+  });
+
+  it("drops only the empty charts when an answer has several", () => {
+    const base = payload([100, 40, 0, 15]);
+    const mapped = mapAgentResultToAnalysis(
+      {
+        ...base,
+        presentations: [
+          { type: "bar", x_axis: "sex", y_axis: "mean_age", title: "Kept" },
+          { type: "bar", x_axis: "sex", y_axis: "missing_column", title: "Dropped" },
+        ],
+      },
+      "q",
+    );
+    expect(mapped.chartTitle).toBe("Kept");
+    expect(mapped.chartViews).toBeUndefined(); // one chart left, so no tabs
+  });
+});
+
+describe("a general answer (no SQL)", () => {
+  it("shows its text, keeps the not-checked label and draws no chart or table", () => {
+    const payload = {
+      status: "success",
+      question: "Explain what that SQL does.",
+      task_type: "both",
+      answer: { type: "text", title: "Answer", summary: "It averages age for each sex.\n\nEach row is one ICU day." },
+      data: null,
+      presentation: { type: "text" },
+      metadata: {
+        sql: null,
+        verified: false,
+        cross_check: { status: "not_checked", category: "general_answer", reason: "Answered without running any SQL." },
+      },
+    } as unknown as FinalResultPayload;
+    const mapped = mapAgentResultToAnalysis(payload, "Explain what that SQL does.");
+    expect(mapped.interpretation).toContain("It averages age for each sex.");
+    expect(mapped.crossCheck?.category).toBe("general_answer");
+    expect(mapped.compatibleCharts).toEqual([]);
+    expect(mapped.tableRows).toHaveLength(0);
+    expect(canRate(mapped)).toBe(false);
   });
 });

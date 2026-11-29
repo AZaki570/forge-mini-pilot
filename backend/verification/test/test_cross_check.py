@@ -1,3 +1,5 @@
+"""Cross-check rounds: agreement, disagreement (answer hidden, generic value-free reason), recovery on a later round, clarification/error pass-through, a crashing agent or checker, and that feedback to both agents never contains values."""
+
 import re
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -38,6 +40,20 @@ def sql_agent_returning(*finals, seen=None):
     return run
 
 
+def sql_agent_changing(final, seen=None):
+    """A SQL agent whose SQL differs every call, as it would when feedback changes its answer (so rounds do not stall)."""
+    calls = []
+
+    def run(feedback):
+        if seen is not None:
+            seen.append(feedback)
+        calls.append(1)
+        copy = final.model_copy(deep=True)
+        copy.metadata.sql = f"{final.metadata.sql} /* try {len(calls)} */"
+        return copy
+    return run
+
+
 def checker_returning(*replies, seen=None):
     queue = list(replies)
 
@@ -71,7 +87,7 @@ def test_agreement_returns_sql_result_marked_agreed(frame, dictionary):
 
 def test_disagreement_hides_the_answer_and_gives_a_generic_message_by_default(frame, dictionary, monkeypatch):
     monkeypatch.setenv("SECUREQUERY_DEBUG", "off")
-    result = run(frame, dictionary, sql_agent_returning(VENT_40), checker_returning(WRONG))
+    result = run(frame, dictionary, sql_agent_changing(VENT_40), checker_returning(WRONG))
     assert result.status == "error" and result.error == CANNOT_ANSWER
     assert result.answer is None and result.data is None and result.presentation is None
     cross = result.metadata.cross_check
@@ -83,14 +99,14 @@ def test_disagreement_hides_the_answer_and_gives_a_generic_message_by_default(fr
 
 def test_disagreement_three_rounds_then_cannot_verify(frame, dictionary, monkeypatch):
     monkeypatch.setenv("SECUREQUERY_DEBUG", "on")
-    result = run(frame, dictionary, sql_agent_returning(VENT_40), checker_returning(WRONG))
+    result = run(frame, dictionary, sql_agent_changing(VENT_40), checker_returning(WRONG))
     assert result.status == "error"
     assert result.error == CANNOT_VERIFY
     assert result.answer is None and result.data is None and result.presentation is None
     assert result.metadata.cross_check.status == "disagreed"
     assert result.metadata.cross_check.rounds == 3
     assert result.metadata.cross_check.reason == CLINICIAN_REASONS["values"]
-    assert result.metadata.sql == VENT_SQL
+    assert result.metadata.sql.startswith(VENT_SQL)
     assert not re.search(r"\d", result.metadata.cross_check.reason)
 
 
@@ -100,7 +116,7 @@ def test_no_clinician_reason_contains_a_number():
 
 def test_feedback_reaches_both_agents_without_values(frame, dictionary):
     sql_seen, checker_seen = [], []
-    run(frame, dictionary, sql_agent_returning(VENT_40, seen=sql_seen), checker_returning(WRONG, seen=checker_seen))
+    run(frame, dictionary, sql_agent_changing(VENT_40, seen=sql_seen), checker_returning(WRONG, seen=checker_seen))
     assert sql_seen[0] is None and checker_seen[0][1] is None
     later = sql_seen[1:] + [feedback for _, feedback in checker_seen[1:]]
     assert len(later) == 4 and all(later)
@@ -162,6 +178,15 @@ def test_checker_exception_is_failed_round(frame, dictionary):
     assert result.metadata.cross_check.rounds == 2
 
 
+def test_stops_early_when_feedback_changes_nothing(frame, dictionary, monkeypatch):
+    monkeypatch.setenv("SECUREQUERY_DEBUG", "on")
+    sql_seen = []
+    result = run(frame, dictionary, sql_agent_returning(VENT_40, seen=sql_seen), checker_returning(WRONG))
+    assert result.metadata.cross_check.status == "disagreed"
+    assert result.metadata.cross_check.rounds == 2  # round 3 would only repeat round 2
+    assert len(sql_seen) == 2
+
+
 def test_only_the_failed_side_runs_again(frame, dictionary):
     sql_seen, statuses = [], []
     result = cross_check(
@@ -209,13 +234,13 @@ def _all_text(cross) -> str:
 
 
 def test_disagreement_explains_what_each_method_did_without_values(frame, dictionary):
-    result = run(frame, dictionary, sql_agent_returning(VENT_40), checker_returning(WRONG))
+    result = run(frame, dictionary, sql_agent_changing(VENT_40), checker_returning(WRONG))
     cross = result.metadata.cross_check
     assert cross.status == "disagreed" and cross.category == "values"
     assert cross.explanation and cross.suggestions and cross.note
     assert [m.kind for m in cross.methods] == ["sql_agent", "pandas_check"]
     assert all(m.outcome == "answered" for m in cross.methods)
-    assert cross.methods[0].code == VENT_40.metadata.sql
+    assert cross.methods[0].code.startswith(VENT_40.metadata.sql)
     assert cross.methods[1].code == DOUBLE_COUNT
     assert len(cross.attempts) == 3
     # Neither the SQL agent's answer (40) nor the checker's may appear in any explanation text.

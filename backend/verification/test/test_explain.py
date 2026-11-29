@@ -1,3 +1,5 @@
+"""Plain-word explanation of agent failures (unit and denominator aliases, bad reply format): short and value-free."""
+
 from forge.agents import parse_reply
 from forge.contracts import AgentReply, Attempt, RunResult
 from verification.explain import method_report

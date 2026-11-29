@@ -1,3 +1,5 @@
+"""The chart runner: renders PNGs, rejects unsafe SQL/forged specs/truncated results, uses a child process with an allow-listed environment, kills runaway scripts, and reports busy when all slots are taken."""
+
 import os
 import sys
 import time

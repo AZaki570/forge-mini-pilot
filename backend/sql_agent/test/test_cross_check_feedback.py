@@ -1,3 +1,4 @@
+"""Tests that value-free cross-check feedback reaches the writer's first message and survives its own retries."""
 from pathlib import Path
 from unittest.mock import MagicMock
 

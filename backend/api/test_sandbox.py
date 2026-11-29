@@ -1,3 +1,5 @@
+"""Tests for the read-only SQL sandbox route: allowed statements, rejected statements, error messages and the row cap.
+"""
 import pandas as pd
 import pytest
 from fastapi import HTTPException

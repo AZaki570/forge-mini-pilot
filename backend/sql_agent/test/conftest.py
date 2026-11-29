@@ -1,3 +1,4 @@
+"""Puts the backend folder on the import path for the SQL agent tests."""
 import sys
 from pathlib import Path
 

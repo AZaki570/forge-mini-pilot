@@ -1,3 +1,5 @@
+"""The backend scorer: outcome counts, the perfect fake run, and the CLI (real runs are refused)."""
+
 import pytest
 
 from sql_agent.state import CrossCheck, FinalResult

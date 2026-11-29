@@ -1,3 +1,5 @@
+"""Tests that the model's declared counted_by and n fields are accepted, validated and carried into the final result.
+"""
 import pytest
 from pydantic import ValidationError
 

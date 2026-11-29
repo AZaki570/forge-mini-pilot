@@ -1,3 +1,5 @@
+"""Converting the SQL agent's FinalResult into a forge Attempt: scalar/table shapes, units, normalised values, and the failed-run cases (no counted_by, truncated, unsupported types); an empty table is a real answer."""
+
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -86,10 +88,11 @@ def test_truncated_is_failed_run():
     assert attempt.run.error == "answer table has more than 100 rows, too large to check"
 
 
-def test_zero_rows_is_failed_run():
+def test_zero_rows_is_a_real_answer_not_a_failure():
+    """"No group qualifies" is an answer. Two empty answers agree; the referee compares them like any other table."""
     attempt = final_to_attempt(make_final(["n"], []), KNOWN)
-    assert attempt.run.ok is False
-    assert attempt.run.error == "answer table has no rows"
+    assert attempt.run.ok is True
+    assert attempt.run.answer.rows == [] and attempt.run.answer.columns == ["n"]
 
 
 def test_non_success_result_is_failed_run():
@@ -168,3 +171,12 @@ def test_an_average_the_agent_did_not_label_is_a_value_but_a_count_is_not_guesse
     count = make_final(["n"], [{"n": 3}], sql="SELECT COUNT(*) AS n FROM patients", counted_by=None)
     attempt = final_to_attempt(count, ["patient_id"])
     assert not attempt.run.ok and "did not say what it counted" in attempt.run.error
+
+
+def test_a_loosely_named_count_column_is_matched_to_the_real_one():
+    final = make_final(["category", "patient_count"], [{"category": "a", "patient_count": 3}],
+                       key_columns=["category"], n_column="count")
+    assert final_to_attempt(final, ["patient_id"]).reply.n_column == "patient_count"
+    nothing = make_final(["category", "total"], [{"category": "a", "total": 3}],
+                         key_columns=["category"], n_column="count")
+    assert final_to_attempt(nothing, ["patient_id"]).reply.n_column is None

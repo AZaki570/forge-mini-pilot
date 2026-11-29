@@ -1,3 +1,4 @@
+"""Tests for the feedback route: only answers the server itself verified can be saved as examples or reported."""
 import json
 
 import pandas as pd

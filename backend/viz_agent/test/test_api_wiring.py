@@ -1,3 +1,5 @@
+"""The visualization agent as wired into the API: it runs after the SQL agent, and a construction failure or crash never fails the query."""
+
 import api.main as main
 from viz_agent.test.helpers import FakeVizAgent, sql_result
 

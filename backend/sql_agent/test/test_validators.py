@@ -1,3 +1,4 @@
+"""Tests for SQL validation: what is accepted, and the unsafe functions and statements that are rejected."""
 from sql_agent.tools.execution import run_sql
 from sql_agent.validator import validate_sql
 

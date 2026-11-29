@@ -1,3 +1,4 @@
+"""Tests for the SQL agent entry points: factories, system prompt, Azure/local model setup and ask_agent."""
 from unittest.mock import MagicMock
 
 from sql_agent import agent as agent_module

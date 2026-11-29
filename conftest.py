@@ -28,3 +28,5 @@ def _default_settings(monkeypatch):
     monkeypatch.setenv("SECUREQUERY_DEBUG", "on")
     # Tests that fake the chart-picking model expect it to be asked; the app skips it for simple results.
     monkeypatch.setenv("SECUREQUERY_VIZ_MODEL", "always")
+    # Many repair tests select an identifier on purpose; the identifier rule has its own tests, which switch it on.
+    monkeypatch.setenv("SECUREQUERY_BLOCK_IDENTIFIERS", "off")

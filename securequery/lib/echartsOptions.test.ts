@@ -193,3 +193,57 @@ describe("buildEChartsOption", () => {
     });
   });
 });
+
+describe("chart layout keeps text from overlapping", () => {
+  const named = (names: string[]) =>
+    names.map((name, i) => ({ group: name, rate: (i + 1) * 7 }));
+  const bar = (names: string[], extra: Partial<AnalysisResult> = {}) =>
+    buildEChartsOption(
+      analysis(named(names), { chartXKey: "group", chartYKey: "rate", chartSeriesKey: undefined, ...extra }),
+      "BAR",
+    ) as unknown as {
+      grid: { left: number; bottom: number };
+      xAxis: { name?: string; axisLabel: { rotate: number; hideOverlap: boolean }; boundaryGap?: boolean };
+      yAxis: { boundaryGap: [number, string] };
+    };
+
+  it("tilts long category names, keeps every one, and drops the axis title that would crowd them", () => {
+    const option = bar(["Respiratory failure", "Sepsis and septic shock", "Post-surgical recovery", "Cardiac arrest"]);
+    expect(option.xAxis.axisLabel.rotate).toBe(30);
+    expect(option.xAxis.axisLabel.hideOverlap).toBe(false);
+    expect(option.xAxis.name).toBeUndefined();
+    expect(option.grid.left).toBeGreaterThan(40);
+  });
+
+  it("leaves short names flat and keeps the axis title", () => {
+    const option = bar(["A", "B", "C"]);
+    expect(option.xAxis.axisLabel.rotate).toBe(0);
+    expect(option.xAxis.name).toBeTruthy();
+  });
+
+  it("leaves headroom above the tallest value for its label", () => {
+    expect(bar(["A", "B", "C"]).yAxis.boundaryGap).toEqual([0, "14%"]);
+  });
+
+  it("truncates the title to the width it is given", () => {
+    const option = buildEChartsOption(
+      analysis(named(["A", "B", "C"]), { chartXKey: "group", chartYKey: "rate", chartSeriesKey: undefined, chartTitle: "A very long title" }),
+      "BAR",
+      { titleWidth: 240 },
+    ) as unknown as { title: { textStyle: { width: number; overflow: string } } };
+    expect(option.title.textStyle.width).toBe(240);
+    expect(option.title.textStyle.overflow).toBe("truncate");
+  });
+
+  it("names pie slices on the chart and only adds a legend when there are many", () => {
+    const pie = (count: number) =>
+      buildEChartsOption(
+        analysis(named(Array.from({ length: count }, (_, i) => `Slice ${i + 1}`)), { chartXKey: "group", chartYKey: "rate", chartSeriesKey: undefined }),
+        "PIE",
+      ) as unknown as { legend?: unknown; series: { label: { show: boolean } }[] };
+    expect(pie(5).legend).toBeUndefined();
+    expect(pie(5).series[0]!.label.show).toBe(true);
+    expect(pie(12).legend).toBeDefined();
+    expect(pie(12).series[0]!.label.show).toBe(false);
+  });
+});

@@ -1,3 +1,4 @@
+"""Tests for the writer workflow graph: generate, verify, execute and finalize, its retries and its routing."""
 from unittest.mock import MagicMock
 
 from sql_agent.state import SQLResponse
@@ -102,7 +103,7 @@ def test_execution_failure_triggers_regeneration(monkeypatch):
     )
 
     workflow = build_sql_workflow(
-        _mock_generator([_success_response(), _success_response()])
+        _mock_generator([_success_response(), _success_response(VALID_SQL + " LIMIT 50")])
     )
     state = workflow.invoke({"question": "avg age by gender", "attempts": 0})
 

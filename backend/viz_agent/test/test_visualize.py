@@ -1,3 +1,5 @@
+"""Chart validation in visualize_result: downgrades (grouped pie, 1-D heatmap), fallbacks to a table, Kaplan-Meier and forest rules, hallucinated columns dropped, model failure falling back to inferred charts."""
+
 from sql_agent.state import FinalResult
 from viz_agent.test.helpers import FakeVizAgent, charted, sql_result
 from viz_agent import visualize_result

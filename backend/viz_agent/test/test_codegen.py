@@ -1,3 +1,5 @@
+"""Generated chart code (seaborn/plotly scripts): one test per chart kind, no code for tables/metrics/truncated data, injection safety for hostile names and values, and query mode re-running the SQL."""
+
 import ast
 
 import pytest

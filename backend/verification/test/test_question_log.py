@@ -1,3 +1,5 @@
+"""The question log: one JSON line per question with no answers or rows, failures never break an answer, weekly summary counts, and the log file is git-ignored."""
+
 import json
 import subprocess
 from datetime import datetime, timedelta, timezone

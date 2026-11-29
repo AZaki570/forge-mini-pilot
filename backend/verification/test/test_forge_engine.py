@@ -1,3 +1,5 @@
+"""The forge engine switch (SECUREQUERY_ENGINE=forge): agreement becomes a checked metric, disagreement explains each side without values, and the API uses the engine when selected."""
+
 import re
 from pathlib import Path
 

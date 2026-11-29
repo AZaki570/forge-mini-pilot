@@ -1,3 +1,4 @@
+"""Tests for the query route when the model is not configured (a clear message, no model call)."""
 import pandas as pd
 
 import api.main as main

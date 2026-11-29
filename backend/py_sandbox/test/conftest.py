@@ -1,3 +1,5 @@
+"""Test setup for backend/py_sandbox: puts backend, the repo root (for the `forge` package) and the helper folder on sys.path."""
+
 import sys
 from pathlib import Path
 

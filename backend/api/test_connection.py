@@ -1,3 +1,6 @@
+"""Tests for the model connection test and model selection routes: no model call without settings, no upstream error
+details leaked.
+"""
 from unittest.mock import MagicMock
 
 from api.main import (

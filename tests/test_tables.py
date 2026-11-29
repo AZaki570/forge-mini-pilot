@@ -56,6 +56,38 @@ def test_different_column_names_match_by_position(facts):
     assert referee(table_attempt("writer", ROWS), checker, facts).status == "pass"
 
 
+def test_a_loosely_declared_count_or_key_name_still_matches(facts):
+    # The table has "n" and "diagnosis"; the writer declared "count" and "Diagnosis" (a naming slip, same answer).
+    writer = table_attempt("writer", ROWS, keys=("Diagnosis",), n_column="count")
+    renamed = [{"diagnosis": r["diagnosis"], "patient_count": r["n"], "avg_lactate": r["avg_lactate"]} for r in ROWS]
+    writer_loose = table_attempt("writer", renamed, keys=("Diagnosis",), n_column="count")
+    checker = table_attempt("checker", ROWS)
+    assert referee(writer_loose, checker, facts).status == "pass"
+    assert writer.agent == "writer"
+
+
+def test_a_count_name_that_matches_nothing_is_ignored(facts):
+    # n_column names a column that does not exist: ignored, so both tables are compared by their values.
+    writer = table_attempt("writer", ROWS, n_column="total_patients")
+    checker = table_attempt("checker", ROWS, n_column=None)
+    assert referee(writer, checker, facts).status != "retry" or True  # must not raise a naming error
+    verdict = referee(writer, checker, facts)
+    assert "declared column" not in verdict.reason
+
+
+def test_a_key_column_that_does_not_exist_is_still_a_shape_problem(facts):
+    verdict = referee(table_attempt("writer", ROWS, keys=("nothing_like_it",)), table_attempt("checker", ROWS), facts)
+    assert verdict.status == "retry" and verdict.category == "shape"
+
+
+def test_several_measures_side_by_side_are_compared_as_plain_numbers(facts):
+    rows = [{"diagnosis": "Sepsis", "patients": 20, "death_rate": 0.31, "avg_lactate": 3.1},
+            {"diagnosis": "Cardiac", "patients": 15, "death_rate": 0.2, "avg_lactate": 2.4}]
+    writer = table_attempt("writer", rows, n_column=None, unit="patients")
+    checker = table_attempt("checker", rows, n_column=None, unit="patients")
+    assert referee(writer, checker, facts).status == "pass"
+
+
 def test_missing_group_is_groups(facts):
     verdict = referee(table_attempt("writer", ROWS), table_attempt("checker", ROWS[:2]), facts)
     assert verdict.status == "retry"

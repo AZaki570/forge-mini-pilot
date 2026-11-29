@@ -1,3 +1,6 @@
+"""Tests for the query route with the cross-check on: agreed answers, disagreement, feedback to the writer, and the data-
+team report.
+"""
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -60,7 +63,8 @@ def test_feedback_reaches_the_sql_agent(mounted, monkeypatch):
 
     def recording_ask_agent(workflow, question, **kwargs):
         seen.append(kwargs.get("feedback"))
-        return SQLAgentOutput(result=make_final(["n"], [{"n": 40}], sql=VENT_SQL))
+        # A different query each call, as a real agent changes its answer after feedback (an unchanged one stops early).
+        return SQLAgentOutput(result=make_final(["n"], [{"n": 40}], sql=f"{VENT_SQL} /* {len(seen)} */"))
 
     monkeypatch.setattr(main, "ask_agent", recording_ask_agent)
     monkeypatch.setattr(main, "checker_llm", lambda provider: fake_llm(DOUBLE_COUNT))

@@ -228,3 +228,18 @@ def test_feedback_describes_each_side_without_values():
     assert "1234" not in text and "56" not in text
     flipped = side_feedback(Verdict(status="retry", category="values", reason="r", feedback="d"), theirs, mine)
     assert "smaller than the other check's" in flipped
+
+
+def test_checker_count_column_is_dropped_when_the_writer_has_none():
+    from forge.contracts import AgentReply, Attempt, RunResult
+    from verification.llm_checker_side import drop_unmatched_count
+
+    def attempt(agent, n_column):
+        return Attempt(agent=agent, reply=AgentReply(code="x", unit="value", key_columns=["g"], n_column=n_column),
+                       run=RunResult(ok=True, answer={"columns": ["g", "n", "v"], "rows": [{"g": "a", "n": 3, "v": 1.5}]}),
+                       columns_in_code=[])
+
+    out = drop_unmatched_count(attempt("writer", None), attempt("checker", "n"))
+    assert out.reply.n_column is None and out.run.answer.columns == ["g", "v"]
+    same = attempt("checker", "n")
+    assert drop_unmatched_count(attempt("writer", "n"), same) is same

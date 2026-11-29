@@ -1,3 +1,5 @@
+"""Shared helpers for the py_sandbox tests: a small synthetic DataFrame and thin wrappers around `run_python`. Synthetic data only."""
+
 import os
 import subprocess
 import sys

@@ -1,3 +1,5 @@
+"""Shared test helpers for the visualization agent: a fake chart-choosing agent and a builder for FinalResults with a result table."""
+
 from types import SimpleNamespace
 from typing import Any
 

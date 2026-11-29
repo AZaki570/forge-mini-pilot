@@ -11,6 +11,14 @@ describe("formatValue", () => {
     expect(formatValue(null)).toBe("—");
     expect(formatValue("Female")).toBe("Female");
   });
+  it("handles edge cases", () => {
+    expect(formatValue(NaN)).toBe("—");
+    expect(formatValue(-0)).toBe("0");
+    expect(formatValue(-1234.5678)).toBe("-1,234.57");
+    expect(formatValue(-0.0000123)).toBe("-0.000012");
+    expect(formatValue(Infinity)).toBe("∞");
+    expect(formatValue(0)).toBe("0");
+  });
   it("makes column names readable", () => {
     expect(prettyLabel("avg_age_years")).toBe("Avg age years");
     expect(prettyLabel("corr(age_years, bmi)")).toBe("corr(age_years, bmi)");

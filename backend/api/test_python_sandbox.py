@@ -1,3 +1,5 @@
+"""Tests for the Python sandbox routes (info and run): feature flag, dataset lookup, busy state and output handling.
+"""
 import pandas as pd
 import pytest
 from fastapi import HTTPException

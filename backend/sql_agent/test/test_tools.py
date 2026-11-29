@@ -1,3 +1,5 @@
+"""Tests for the agent's tools (schema, dictionary, column info, SQL check and execution): no raw values are returned.
+"""
 from sql_agent.tools.database import TABLE_NAME
 from sql_agent.tools.execution import execute_sql
 from sql_agent.tools.schema import get_column_info, get_data_dictionary, get_schema
