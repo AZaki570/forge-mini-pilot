@@ -204,11 +204,13 @@ def test_the_checker_gets_more_than_one_try_per_round(monkeypatch, frame, dictio
     monkeypatch.setattr(side, "check_question", lambda *a, **k: seen.append(k["max_attempts"]) or real(*a, **k))
     cross_check(QUESTION, frame=frame, dictionary=dictionary, run_sql_agent=writer_returning(VENT_40),
                 checker=LlmSqlChecker(model_returning(candidate(GOOD_SQL))))
-    assert seen == [2]
+    from sql_agent.config import MAX_GENERATION_ATTEMPTS
+
+    assert seen == [MAX_GENERATION_ATTEMPTS]  # the checker retries as often as the writer
     monkeypatch.setenv("SECUREQUERY_CHECKER_ATTEMPTS", "9")
-    assert side._attempts() == 3
+    assert side._attempts() == 5
     monkeypatch.setenv("SECUREQUERY_CHECKER_ATTEMPTS", "x")
-    assert side._attempts() == 2
+    assert side._attempts() == MAX_GENERATION_ATTEMPTS
 
 
 def test_feedback_describes_each_side_without_values():

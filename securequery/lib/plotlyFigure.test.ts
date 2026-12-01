@@ -169,3 +169,17 @@ describe("buildPlotlyFigure", () => {
     expect(figure.layout.shapes).toMatchObject([{ x0: 1, x1: 1, yref: "paper" }]);
   });
 });
+
+describe("sankey", () => {
+  const rows = [
+    { day: "Home", unit: "Home", count: 5 },
+    { day: "Home", unit: "Rehab", count: 3 },
+    { day: "ER", unit: "Home", count: 0 },
+  ];
+  it("draws one link per positive flow with separate source and target nodes", () => {
+    const { data } = buildPlotlyFigure(analysis(rows, { chartSeriesKey: "unit" }), "SANKEY") as any;
+    expect(data[0].type).toBe("sankey");
+    expect(data[0].link.value).toEqual([5, 3]);
+    expect(data[0].node.label).toEqual(["Home", "Home", "Rehab"]);
+  });
+});

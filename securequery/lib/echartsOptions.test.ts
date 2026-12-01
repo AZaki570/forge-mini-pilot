@@ -247,3 +247,40 @@ describe("chart layout keeps text from overlapping", () => {
     expect(pie(12).series[0]!.label.show).toBe(false);
   });
 });
+
+describe("sankey", () => {
+  const rows = [
+    { day: "Home", unit: "Home", count: 5 },
+    { day: "Home", unit: "Rehab", count: 3 },
+    { day: "ER", unit: "Home", count: 2 },
+    { day: "ER", unit: "Zero", count: 0 },
+  ];
+  it("keeps source and target nodes apart and drops empty flows", () => {
+    const option = buildEChartsOption(analysis(rows, { chartSeriesKey: "unit" }), "SANKEY") as any;
+    const series = option.series[0];
+    expect(series.type).toBe("sankey");
+    expect(series.links).toHaveLength(3);
+    // "Home" is both a source and a target: two nodes, so no cycle
+    expect(series.data.map((n: { name: string }) => n.name)).toEqual(expect.arrayContaining(["s|Home", "t|Home"]));
+  });
+  it("falls back to bars without a target column", () => {
+    const option = buildEChartsOption(analysis(rows, { chartSeriesKey: undefined }), "SANKEY") as any;
+    expect(option.series[0].type).toBe("bar");
+  });
+});
+
+describe("histogram and share labels", () => {
+  const bins = ["20-30", "30-40", "40-50", "50-60", "60-70"].map((age, i) => ({ day: age, count: [10, 10, 20, 5, 5][i]! }));
+  it("draws touching bars with three quartile lines", () => {
+    const option = buildEChartsOption(analysis(bins, { chartSeriesKey: undefined }), "HISTOGRAM") as any;
+    const series = option.series[0];
+    expect(series.type).toBe("bar");
+    expect(series.barCategoryGap).toBe("0%");
+    expect(series.markLine.data.map((d: { name: string }) => d.name)).toEqual(["Q1", "Median", "Q3"]);
+  });
+  it("labels bars of counts with their share", () => {
+    const rows = [{ day: "Male", count: 420 }, { day: "Female", count: 280 }];
+    const option = buildEChartsOption(analysis(rows, { chartSeriesKey: undefined }), "BAR") as any;
+    expect(option.series[0].label.formatter({ value: 420 })).toBe("420 (60%)");
+  });
+});

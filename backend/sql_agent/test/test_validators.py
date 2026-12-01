@@ -131,3 +131,14 @@ def test_azure_endpoint_keeps_only_scheme_and_host():
     assert _azure_base_endpoint("https://r.openai.azure.com/openai/v1/responses") == "https://r.openai.azure.com/"
     assert _azure_base_endpoint("https://r.services.ai.azure.com/api/projects/p") == "https://r.services.ai.azure.com/"
     assert _azure_base_endpoint(None) is None
+
+
+def test_counting_an_identifier_is_always_distinct_because_a_row_is_an_icu_day():
+    from sql_agent.validator.repair import fix_distinct_identifier_count as fix
+
+    out = fix("SELECT COUNT(patient_id) AS n FROM patients WHERE age > 60")
+    assert "COUNT(DISTINCT patient_id)" in out
+    assert fix("SELECT COUNT(DISTINCT patient_id) FROM patients") == "SELECT COUNT(DISTINCT patient_id) FROM patients"
+    assert fix("SELECT COUNT(*) FROM patients") == "SELECT COUNT(*) FROM patients"
+    assert fix("SELECT COUNT(age) FROM patients") == "SELECT COUNT(age) FROM patients"
+    assert fix("SELECT COUNT(patient_id) OVER () FROM patients") == "SELECT COUNT(patient_id) OVER () FROM patients"

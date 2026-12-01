@@ -231,3 +231,59 @@ def test_value_columns_are_paired_by_content_not_order_or_name(facts):
 def test_a_value_column_with_no_partner_still_fails(facts):
     wrong = [{"diagnosis": r["diagnosis"], "n": r["n"], "other": r["avg_lactate"] + 5} for r in ROWS]
     assert referee(table_attempt("writer", ROWS), table_attempt("checker", wrong), facts).category == "values"
+
+
+def test_group_labels_worded_differently_agree_when_the_numbers_pair_up(facts):
+    renamed = [{**r, "diagnosis": f"group {i}"} for i, r in enumerate(ROWS)]
+    assert referee(table_attempt("writer", ROWS), table_attempt("checker", renamed), facts).status == "pass"
+
+
+def test_differently_worded_groups_still_fail_when_a_number_differs(facts):
+    renamed = with_row([{**r, "diagnosis": f"group {i}"} for i, r in enumerate(ROWS)], 1, avg_lactate=4.0)
+    assert referee(table_attempt("writer", ROWS), table_attempt("checker", renamed), facts).status == "retry"
+
+
+def test_differently_worded_groups_with_identical_numbers_are_not_paired(facts):
+    twins = [{"diagnosis": "A", "n": 10, "avg_lactate": 2.0}, {"diagnosis": "B", "n": 10, "avg_lactate": 2.0}]
+    other = [{**r, "diagnosis": r["diagnosis"] + "x"} for r in twins]
+    assert referee(table_attempt("writer", twins), table_attempt("checker", other), facts).status == "retry"
+
+
+def test_differently_numbered_bands_are_never_paired_by_their_numbers(facts):
+    bands = [{**r, "diagnosis": b} for r, b in zip(ROWS, ["1-2 days", "3-5 days", "6+ days"])]
+    other = [{**r, "diagnosis": b} for r, b in zip(ROWS, ["1-2 days", "3-6 days", "6+ days"])]
+    assert referee(table_attempt("writer", bands), table_attempt("checker", other), facts).category == "groups"
+
+
+def test_labels_that_only_differ_by_a_prefix_pair_up_by_their_numbers(facts):
+    writer = [{**r, "diagnosis": f"number_{w}"} for r, w in zip(ROWS, ["one", "two", "three"])]
+    checker = [{**r, "diagnosis": w} for r, w in zip(ROWS, ["one", "two", "three"])]
+    assert referee(table_attempt("writer", writer), table_attempt("checker", checker), facts).status == "pass"
+
+
+def test_shared_groups_agree_when_one_method_returned_extra_groups(facts):
+    from forge.tables import agreed_on_shared_groups
+
+    extra = ROWS + [{"diagnosis": "Other", "n": 0, "avg_lactate": None}]
+    found = agreed_on_shared_groups(table_attempt("writer", extra), table_attempt("checker", ROWS), facts)
+    assert found == ([0, 1, 2], 1, 0)
+    flipped = agreed_on_shared_groups(table_attempt("writer", ROWS), table_attempt("checker", extra), facts)
+    assert flipped == ([0, 1, 2], 0, 1)
+
+
+def test_shared_groups_are_not_accepted_when_a_shared_value_differs_or_nothing_is_shared(facts):
+    from forge.tables import agreed_on_shared_groups
+
+    changed = with_row(ROWS, 0, avg_lactate=9.9)
+    assert agreed_on_shared_groups(table_attempt("writer", ROWS + [{"diagnosis": "X", "n": 1, "avg_lactate": 1.0}]),
+                                   table_attempt("checker", changed), facts) is None
+    other = [{**r, "diagnosis": r["diagnosis"] + "x"} for r in ROWS]
+    assert agreed_on_shared_groups(table_attempt("writer", ROWS), table_attempt("checker", other), facts) is None
+    assert agreed_on_shared_groups(table_attempt("writer", ROWS), table_attempt("checker", ROWS), facts) is None
+
+
+def test_a_row_repeated_exactly_counts_once_but_a_conflicting_repeat_is_still_a_problem(facts):
+    twice = ROWS + [dict(ROWS[0])]
+    assert referee(table_attempt("writer", twice), table_attempt("checker", ROWS), facts).status == "pass"
+    conflicting = ROWS + [{**ROWS[0], "n": 99}]
+    assert referee(table_attempt("writer", conflicting), table_attempt("checker", ROWS), facts).status == "retry"

@@ -92,6 +92,19 @@ def test_heatmap_is_a_pivot():
     assert kinds(fig) == ["heatmap"] and fig.data[0].z.shape == (2, 2)
 
 
+def test_sankey_links_source_to_target():
+    _, fig = figure(SEX, {"type": "sankey", "x_axis": "sex", "y_axis": "n", "color_series": "unit"})
+    assert kinds(fig) == ["sankey"] and len(fig.data[0].link.value) == 4
+    # source and target values are separate nodes
+    assert len(fig.data[0].node.label) == 4
+
+
+def test_histogram_bars_touch():
+    rows = [{"age": f"{a}-{a + 10}", "n": 5 + a} for a in range(20, 70, 10)]
+    _, fig = figure((["age", "n"], rows), {"type": "histogram", "x_axis": "age", "y_axis": "n"})
+    assert kinds(fig) == ["bar"] and fig.layout.bargap == 0
+
+
 def test_kaplan_meier_steps_and_band():
     _, fig = figure(KM, {"type": "kaplan_meier", "x_axis": "t", "y_axis": "s", "lower_bound": "lo", "upper_bound": "hi"})
     assert len(fig.data) == 3

@@ -290,7 +290,7 @@ describe("scopeApplied", () => {
   });
 });
 
-describe("charts that add nothing are left out", () => {
+describe("every chart the server sends is shown", () => {
   const payload = (values: number[], presentationType: "bar" | "pie" = "bar") =>
     result({
       presentation: { type: presentationType, x_axis: "sex", y_axis: "mean_age" },
@@ -305,10 +305,9 @@ describe("charts that add nothing are left out", () => {
       },
     });
 
-  it("shows no chart for 100, 0, 0 but keeps the table", () => {
+  it("keeps the chart for 100, 0, 0 as well as the table", () => {
     const mapped = mapAgentResultToAnalysis(payload([100, 0, 0]), "q");
-    expect(mapped.compatibleCharts).toEqual([]);
-    expect(mapped.chartViews).toBeUndefined();
+    expect(mapped.compatibleCharts.length).toBeGreaterThan(0);
     expect(mapped.tableRows).toHaveLength(3);
   });
 
@@ -317,20 +316,22 @@ describe("charts that add nothing are left out", () => {
     expect(mapped.compatibleCharts.length).toBeGreaterThan(0);
   });
 
-  it("drops only the empty charts when an answer has several", () => {
+  it("shows several charts as tabs, the first one leading", () => {
     const base = payload([100, 40, 0, 15]);
     const mapped = mapAgentResultToAnalysis(
       {
         ...base,
         presentations: [
-          { type: "bar", x_axis: "sex", y_axis: "mean_age", title: "Kept" },
-          { type: "bar", x_axis: "sex", y_axis: "missing_column", title: "Dropped" },
+          { type: "bar", x_axis: "sex", y_axis: "mean_age", title: "First" },
+          { type: "line", x_axis: "sex", y_axis: "mean_age", title: "Second" },
+          { type: "pie", x_axis: "sex", y_axis: "mean_age", title: "Third" },
+          { type: "area", x_axis: "sex", y_axis: "mean_age", title: "Fourth" },
         ],
       },
       "q",
     );
-    expect(mapped.chartTitle).toBe("Kept");
-    expect(mapped.chartViews).toBeUndefined(); // one chart left, so no tabs
+    expect(mapped.chartTitle).toBe("First");
+    expect(mapped.chartViews).toHaveLength(4);
   });
 });
 
@@ -355,5 +356,33 @@ describe("a general answer (no SQL)", () => {
     expect(mapped.compatibleCharts).toEqual([]);
     expect(mapped.tableRows).toHaveLength(0);
     expect(canRate(mapped)).toBe(false);
+  });
+});
+
+describe("several charts from the server", () => {
+  it("shows each chart as its own tab in the kind it chose, with no other kinds to switch to", () => {
+    const rows = ["a", "b", "c"].map((g, i) => ({ g, n: 5 + i * 3 }));
+    const payload = result({
+      data: {
+        columns: [
+          { key: "g", label: "G", data_type: "string" },
+          { key: "n", label: "N", data_type: "number" },
+        ],
+        rows,
+        row_count: rows.length,
+        truncated: false,
+      },
+      presentations: ["bar", "horizontal_bar", "pie", "line"].map((type) => ({
+        type: type as "bar",
+        x_axis: "g",
+        y_axis: "n",
+        source: "inferred" as const,
+      })),
+    });
+    const mapped = mapAgentResultToAnalysis(payload, payload.question);
+    expect(mapped.chartViews).toHaveLength(4);
+    const all = [mapped, ...(mapped.chartViews ?? [])];
+    expect(all.every((v) => v.compatibleCharts.length === 1)).toBe(true);
+    expect((mapped.chartViews ?? []).map((v) => v.chartKind)).toEqual(["BAR", "HORIZONTAL_BAR", "PIE", "LINE"]);
   });
 });
