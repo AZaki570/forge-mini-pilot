@@ -53,6 +53,8 @@ class Presentation(BaseModel):
         "stacked_bar",
         "horizontal_bar",
         "heatmap",
+        "sankey",
+        "histogram",
         "kaplan_meier",
         "forest",
         "text",
@@ -187,6 +189,11 @@ class FinalResult(BaseModel):
     task_type: Literal["both"] | None = "both"
     answer: Answer | None = None
     data: QueryData | None = None
+    # Set when the charts need the table reshaped (a one-row table with one column per measure becomes one row per
+    # measure); the charts' axes name the columns of this table, and `data` stays the answer as the query returned it.
+    chart_data: QueryData | None = None
+    # True when the question named the chart to draw and only that chart (not the usual set of four) was made.
+    chart_requested: bool = False
     presentation: Presentation | None = None
     presentations: list[Presentation] = Field(default_factory=list)
     metadata: QueryMetadata | None = None

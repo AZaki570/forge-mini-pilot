@@ -31,7 +31,7 @@ LIBRARIES = ("plotly", "seaborn")
 SUPPORTED = frozenset(
     {
         "bar", "horizontal_bar", "stacked_bar", "line", "area", "pie",
-        "scatter", "heatmap", "kaplan_meier", "forest",
+        "scatter", "heatmap", "sankey", "histogram", "kaplan_meier", "forest",
     }
 )
 
@@ -68,7 +68,17 @@ def _body(p: Presentation) -> list[str] | None:
     series = p.color_series
     L: list[str] = []
 
-    if t in {"bar", "horizontal_bar", "stacked_bar"}:
+    if t == "histogram":
+        if series:
+            return None
+        # bins keep the order the query returned them in; the app also marks Q1, median and Q3
+        L += [
+            "fig.add_bar(x=df[X].astype(str), y=df[Y], name=Y, marker_color=COLORS[0],",
+            '            marker_line=dict(color="#ffffff", width=1))',
+            "fig.update_layout(bargap=0)",
+            'fig.update_xaxes(type="category")',
+        ]
+    elif t in {"bar", "horizontal_bar", "stacked_bar"}:
         horiz = t == "horizontal_bar"
         xa, ya = ("Y", "X") if horiz else ("X", "Y")
         orient = ', orientation="h"' if horiz else ""
@@ -113,6 +123,19 @@ def _body(p: Presentation) -> list[str] | None:
             '                colorscale=[[0, "#eaf2fc"], [0.5, "#86b6ef"], [1, "#1f4f8f"]], xgap=2, ygap=2)',
             'fig.update_xaxes(type="category")',
             'fig.update_yaxes(type="category")',
+        ]
+    elif t == "sankey":
+        if not series:
+            return None
+        # source and target are separate sets of nodes, so a value on both sides never makes a loop
+        L += [
+            "sources = list(dict.fromkeys(df[X].astype(str)))",
+            "targets = list(dict.fromkeys(df[S].astype(str)))",
+            "fig.add_sankey(",
+            "    node=dict(label=sources + targets, color=COLORS[0], pad=16, thickness=16),",
+            "    link=dict(source=[sources.index(v) for v in df[X].astype(str)],",
+            "              target=[len(sources) + targets.index(v) for v in df[S].astype(str)],",
+            "              value=df[Y], color='rgba(42,120,214,0.25)'))",
         ]
     elif t == "kaplan_meier":
         band = bool(p.lower_bound and p.upper_bound)
@@ -201,7 +224,8 @@ def _fix_lines(steps: list[dict]) -> list[str]:
 
 
 def _data_block(
-    data: QueryData, *, sql: str | None, cohort_file: str | None, fix_steps: list[dict], lib: str
+    data: QueryData, *, sql: str | None, cohort_file: str | None, fix_steps: list[dict], lib: str,
+    after_load: list[str] | None = None,
 ) -> tuple[list[str], list[str]]:
     """(import lines, loading lines). Query mode reads the CSV; fallback embeds the result rows."""
     imports = ["import pandas as pd"]
@@ -219,6 +243,7 @@ def _data_block(
             "con = duckdb.connect()",
             'con.register("patients", patients)',
             "df = con.execute(SQL).df()",
+            *([ "", "# Reshape the one-row result to one row per measure, as charted.", *after_load] if after_load else []),
         ]
         return imports, lines
     return imports, [
@@ -291,11 +316,11 @@ def _plotly_script(p: Presentation, data: QueryData, *, run_output: str | None =
         f"    title=dict(text={title!r}, x=0, xanchor='left', font=dict(size=15, color=INK)),",
         '    paper_bgcolor="#ffffff", plot_bgcolor="#ffffff", colorway=COLORS,',
         "    font=dict(size=12, color=MUTED),",
-        f"    showlegend={p.type not in {'heatmap'} and (series is not None or p.type == 'pie')},",
+        f"    showlegend={p.type not in {'heatmap', 'sankey'} and (series is not None or p.type == 'pie')},",
         '    legend=dict(orientation="h", y=-0.18, x=0.5, xanchor="center"),',
         ")",
     ]
-    if p.type not in {"pie", "heatmap"}:
+    if p.type not in {"pie", "heatmap", "sankey"}:
         out += [
             f"fig.update_xaxes(title_text={xt!r}, gridcolor=GRID, zeroline=False)",
             f"fig.update_yaxes(title_text={yt!r}, gridcolor=GRID, zeroline=False)",
@@ -448,12 +473,13 @@ def build_scripts(
     cohort_file: str | None = None,
     fix_steps: list[dict] | None = None,
     run_output: str | None = None,
+    after_load: list[str] | None = None,
 ) -> dict[str, str | None]:
     """Plotly and seaborn scripts for a validated chart. A library maps to ``None`` when unavailable."""
     empty: dict[str, str | None] = {lib: None for lib in LIBRARIES}
     if p.type not in SUPPORTED or data.truncated or not data.rows or not _validate_columns(p, data):
         return empty
-    load = {"sql": sql, "cohort_file": cohort_file, "fix_steps": list(fix_steps or [])}
+    load = {"sql": sql, "cohort_file": cohort_file, "fix_steps": list(fix_steps or []), "after_load": list(after_load or [])}
     makers = {"plotly": _plotly_script, "seaborn": _seaborn_script}
     result = dict(empty)
     for lib, make in makers.items():

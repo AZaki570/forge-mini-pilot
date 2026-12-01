@@ -29,7 +29,7 @@ from sql_agent.result_builder import build_success_final_result
 from sql_agent.tools.execution import run_sandbox_sql
 
 from .codegen import LIBRARIES, build_scripts
-from .validate import CHART_PRESENTATION_TYPES, build_presentations
+from .validate import CHART_PRESENTATION_TYPES, build_presentations, widen_to_long
 
 RUN_TIMEOUT_SECONDS = 45.0
 MAX_PNG_BYTES = 8 * 1024 * 1024
@@ -147,7 +147,7 @@ def validated_chart(
 ):
     """Re-run the SQL and re-validate the requested chart against the real rows.
 
-    Returns ``(chart, data)``. Raises ``RenderError`` for unsafe SQL, capped results, or a chart
+    Returns ``(chart, data, reshape_lines)``. Raises ``RenderError`` for unsafe SQL, capped results, or a chart
     that cannot be drawn from this result exactly as asked.
     """
     if not _sql_slots.acquire(timeout=5):
@@ -171,6 +171,13 @@ def validated_chart(
     data = result.data
     assert data is not None
     candidate = {k: v for k, v in presentation.items() if k not in {"python_code", "python_code_seaborn"}}
+    # A chart of a one-row result whose axes are the reshaped table's columns (see validate.widen_to_long): the same
+    # reshape is made here from the query's own result, so the chart is drawn from the same rows the page shows.
+    reshape: list[str] = []
+    wanted = {candidate.get(key) for key in ("x_axis", "y_axis", "color_series") if candidate.get(key)}
+    widened = widen_to_long(data)
+    if widened is not None and not wanted <= {column.key for column in data.columns} and wanted <= {c.key for c in widened[0].columns}:
+        data, reshape = widened
     built = build_presentations(data=data, candidates=[candidate], title="")
     chart = built[0] if built else None
     if chart is None or chart.type not in CHART_PRESENTATION_TYPES or chart.type != candidate.get("type"):
@@ -179,7 +186,7 @@ def validated_chart(
     for key in ("x_axis", "y_axis", "color_series", "lower_bound", "upper_bound"):
         if candidate.get(key) is not None and candidate.get(key) != getattr(chart, key):
             raise RenderError("This result cannot be drawn as that chart type.")
-    return chart, data
+    return chart, data, reshape
 
 
 def chart_scripts(
@@ -192,8 +199,8 @@ def chart_scripts(
     fix_steps: list[dict] | None,
 ) -> dict[str, str | None]:
     """Display scripts (Plotly and seaborn) for one chart type, so the Python tab can follow the chart switcher."""
-    chart, data = validated_chart(frame=frame, dictionary=dictionary, sql=sql, presentation=presentation)
-    return build_scripts(chart, data, sql=sql, cohort_file=cohort_file, fix_steps=fix_steps)
+    chart, data, reshape = validated_chart(frame=frame, dictionary=dictionary, sql=sql, presentation=presentation)
+    return build_scripts(chart, data, sql=sql, cohort_file=cohort_file, fix_steps=fix_steps, after_load=reshape)
 
 
 def render_chart_png(
@@ -207,7 +214,7 @@ def render_chart_png(
     """Render a chart to PNG bytes for the given `library` by running a generated script in a restricted child process. The spec and SQL are validated first; raises RenderError for an unknown library, unsafe SQL, a forged spec or a truncated result."""
     if library not in LIBRARIES:
         raise RenderError("Unknown library.")
-    chart, data = validated_chart(frame=frame, dictionary=dictionary, sql=sql, presentation=presentation)
+    chart, data, _ = validated_chart(frame=frame, dictionary=dictionary, sql=sql, presentation=presentation)
 
     workdir = tempfile.mkdtemp(prefix="sq-run-")
     out_path = os.path.join(workdir, "chart.png")

@@ -12,8 +12,9 @@ import os
 from sql_agent.state import Presentation, QueryData
 
 def enabled() -> bool:
-    """SECUREQUERY_VIZ_FILTER=off keeps every proposed chart (the chart-code tests use tiny data on purpose)."""
-    return os.getenv("SECUREQUERY_VIZ_FILTER", "on").strip().lower() not in {"off", "0", "false", "no"}
+    """SECUREQUERY_VIZ_FILTER=on drops charts that say next to nothing. Off by default: every table answer is shown with
+    four charts, even a small one, rather than only a table."""
+    return os.getenv("SECUREQUERY_VIZ_FILTER", "off").strip().lower() in {"on", "1", "true", "yes"}
 
 
 # Fewer plotted values than this is two or three numbers a table shows better.

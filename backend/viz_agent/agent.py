@@ -23,11 +23,11 @@ from .profile import build_profile, is_simple_shape, is_small_summary
 from .usefulness import chart_carries_information, has_chartable_numbers
 from .state import VisualizationResponse
 from .codegen import build_scripts
-from .validate import CHART_PRESENTATION_TYPES, build_presentations
+from .validate import CHART_PRESENTATION_TYPES, build_presentations, fill_charts, requested_chart_kinds, widen_to_long
 
 PROMPT_PATH = Path(__file__).parent / "prompts" / "viz_agent.md"
 VIZ_MODEL_CALL_LIMIT = 2  # one proposal and one retry of a malformed reply; a chart is optional
-MAX_CHARTS = 3
+MAX_CHARTS = 4  # every table answer comes with this many different charts (see validate.fill_charts)
 
 
 @lru_cache(maxsize=1)
@@ -99,23 +99,32 @@ def visualize_result(
 
     data = result.data
     title = result.answer.title
+    # One row with a column per measure would chart as several single bars: chart it as one row per measure instead.
+    answer_table = data  # the shape the table has as the answer, before any reshape for the charts
+    widened = widen_to_long(data)
+    reshape: list[str] = []
+    if widened is not None:
+        data, reshape = widened
+        result = result.model_copy(update={"chart_data": data})
     if data.truncated:
         candidates: list[dict] | None = []  # partial rows cannot support trustworthy charts
     elif not has_chartable_numbers(data):
         candidates = []  # one bar, two points, 0 0 0: nothing a chart would add, so the model is not even asked
     elif agent is None:
         candidates = None
-    elif (is_simple_shape(data) or is_small_summary(data)) and os.getenv("SECUREQUERY_VIZ_MODEL", "auto").strip().lower() != "always":
-        # One label column and one number column, or a few groups with many measures: the rule-based chart is as good
-        # (or the table says it all), and this skips a model call.
+    elif (is_simple_shape(answer_table) or is_small_summary(answer_table)) and os.getenv("SECUREQUERY_VIZ_MODEL", "always").strip().lower() == "auto":
+        # Opt-in (SECUREQUERY_VIZ_MODEL=auto): for one label column and one number column, or a few groups with many
+        # measures, the rule-based chart is enough and this skips a model call. By default every table result is offered
+        # up to three different views.
         candidates = None
     else:
-        candidates = _propose(agent, result)
+        candidates = _propose(agent, result.model_copy(update={"data": data}))
     if candidates is not None:
         candidates = candidates[:MAX_CHARTS]
     presentations = build_presentations(data=data, candidates=candidates, title=title)
     # Whatever was proposed (by the model or inferred from the data), a chart that only repeats the table is dropped.
     presentations = [p for p in presentations if p.type not in CHART_PRESENTATION_TYPES or chart_carries_information(data, p)]
+    presentations = fill_charts(data=data, presentations=presentations, title=title, target=MAX_CHARTS, question=result.question)
     if not any(p.type in CHART_PRESENTATION_TYPES for p in presentations):
         presentations = build_presentations(data=data, candidates=[], title=title)  # the table presentation
     sql = result.metadata.sql if result.metadata else None
@@ -123,10 +132,10 @@ def visualize_result(
     def attach_code(p: Presentation) -> Presentation:
         if not with_code:
             return p
-        if code_on_demand:
+        if code_on_demand and not reshape:  # a reshaped chart's script needs the reshape lines, so it is built now
             # The scripts are large and most answers never open the Python tab, so they are built on request.
             return p.model_copy(update={"code_on_demand": True})
-        scripts = build_scripts(p, data, sql=sql, cohort_file=cohort_file, fix_steps=fix_steps)
+        scripts = build_scripts(p, data, sql=sql, cohort_file=cohort_file, fix_steps=fix_steps, after_load=reshape)
         return p.model_copy(
             update={"python_code": scripts["plotly"], "python_code_seaborn": scripts["seaborn"]}
         )
@@ -136,4 +145,7 @@ def visualize_result(
         charts[0] if charts else (presentations[0] if presentations else result.presentation)
     )
     logger.info("VIZ RESULT | charts=%s", [p.type for p in charts])
-    return result.model_copy(update={"presentation": primary, "presentations": charts})
+    # The question named the graph and only that graph was made (the app then adds no other kinds as alternatives).
+    named = requested_chart_kinds(result.question)
+    only_named = bool(named and charts and all(p.type in named for p in charts))
+    return result.model_copy(update={"presentation": primary, "presentations": charts, "chart_requested": only_named})
