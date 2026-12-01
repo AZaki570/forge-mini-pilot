@@ -195,7 +195,6 @@ function DictionaryBody() {
           >
             {filtered.map((e) => {
               const isActive = activeEntry?.variable === e.variable;
-              const missing = profiles.get(e.variable)?.missing ?? 0;
               return (
                 <li
                   key={e.variable}
@@ -217,9 +216,6 @@ function DictionaryBody() {
                     </span>
                     <span className="shrink-0 text-[12px] text-[#6b6875]">
                       {e.dataType || e.kind}
-                      {missing > 0 && (
-                        <span className="ml-2 text-[#b45309]">{missing} missing</span>
-                      )}
                     </span>
                   </div>
                   {(e.description || e.label !== e.variable) && (
@@ -382,7 +378,7 @@ function ContinuousProfile({ profile }: { profile: EmpiricalProfile }) {
   return (
     <div className="p-5">
       <p className="mb-3 text-[12px] text-[#6b6875]">
-        Empirical profiling (N={profile.n}{profile.basis === "patients" ? " patients" : profile.basis === "days" ? " ICU days" : ""}, missing={profile.missing}) · 95% CI{" "}
+        Empirical profiling (N={profile.n}{profile.basis === "patients" ? " patients" : profile.basis === "days" ? " ICU days" : ""}) · 95% CI{" "}
         <span className="text-[#1c1a22]">
           [{fmtNum(profile.ci95![0], 2)}, {fmtNum(profile.ci95![1], 2)}]
         </span>{" "}
@@ -436,7 +432,6 @@ function CategoricalProfile({
       <div className="mb-4 flex flex-wrap gap-x-5 gap-y-1 text-[13px] text-[#55525e]">
         <span><strong className="font-semibold text-[#1c1a22]">{profile.n.toLocaleString("en-US")}</strong> {profile.basis === "patients" ? "patients" : profile.basis === "days" ? "ICU days" : ""} observed</span>
         <span><strong className="font-semibold text-[#1c1a22]">{categories.length.toLocaleString("en-US")}</strong> distinct {isIdentifier ? "identifiers" : isString ? "values" : "categories"}</span>
-        <span><strong className="font-semibold text-[#1c1a22]">{profile.missing.toLocaleString("en-US")}</strong> missing</span>
       </div>
 
       {categories.length === 0 ? (
@@ -529,8 +524,7 @@ function BinaryProfile({ shape }: { shape: BinaryShape }) {
   return (
     <div className="space-y-4 p-5">
       <p className="text-[13px] text-[#6b6875]">
-        Two possible values across {shape.n.toLocaleString("en-US")} recorded
-        {shape.missing > 0 ? `, ${shape.missing.toLocaleString("en-US")} left blank` : ""}.
+        Two possible values across {shape.n.toLocaleString("en-US")} recorded.
       </p>
       <div
         role="img"
@@ -591,7 +585,6 @@ function DateProfile({ shape }: { shape: DateShape }) {
       </div>
       <p className="mb-1 text-[12px] text-[#6b6875]">
         Records per {shape.unit}
-        {shape.missing > 0 ? ` · ${shape.missing.toLocaleString("en-US")} without a date` : ""}
       </p>
       <InsightChart
         option={timelineOption(shape.bins)}

@@ -13,3 +13,24 @@ export function tabLabel(title: string | undefined | null, index: number): strin
   const text = (title ?? "").trim();
   return text || `Chart ${index + 1}`;
 }
+
+const TAB_NAMES: Record<string, string> = {
+  BAR: "Bar chart",
+  HORIZONTAL_BAR: "Horizontal bar chart",
+  LINE: "Line chart",
+  AREA: "Area chart",
+  PIE: "Pie chart",
+  DONUT: "Donut chart",
+  SCATTER: "Scatter plot",
+  STACKED_BAR: "Stacked bar chart",
+  HEATMAP: "Heatmap",
+  SANKEY: "Sankey diagram",
+  HISTOGRAM: "Histogram",
+  KAPLAN_MEIER: "Survival curve",
+  FOREST: "Forest plot",
+};
+
+/** The tab names for an answer's charts: just the name of the graph ("Bar chart", "Pie chart", "Heatmap"). */
+export function tabNames(panels: { chartKind: string }[]): string[] {
+  return panels.map((p) => TAB_NAMES[p.chartKind] ?? "Chart");
+}

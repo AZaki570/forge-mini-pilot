@@ -5,7 +5,11 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useDataset } from "@/context/DatasetProvider";
 import { InlineAnswer, SummaryTable } from "@/components/InlineAnswer";
 import { AnalysisChart } from "@/components/AnalysisChart";
+import { ChartExplorer } from "@/components/ChartExplorer";
+import { ChartSummary } from "@/components/ChartSummary";
 import { ChartTabs } from "@/components/ChartTabs";
+import { allCombos, chartChoices, columnKinds, customView, swapColumns, defaultCombine, type CustomSpec, type Row } from "@/lib/customChart";
+import { tabNames } from "@/lib/chartTabs";
 import { CodeBlock, ThemePicker } from "@/components/CodeBlock";
 import { surfaceStyle, useCodeTheme } from "@/lib/codeThemes";
 import { PythonCodePanel, type PythonSnippet } from "@/components/PythonCodePanel";
@@ -60,6 +64,11 @@ export function AnalysisWorkspaceView() {
   >({});
   // With several charts for one answer, one is shown at a time and the others sit behind tabs.
   const [panelTab, setPanelTab] = useState(0);
+  const [custom, setCustom] = useState<CustomSpec | null>(null);
+  const exportRef = useRef<(() => Promise<boolean>) | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const [swaps, setSwaps] = useState<Record<number, { x?: string; y?: string }>>({});
   const [chartEngine, setChartEngine] = useState<ChartEngine>("echarts");
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -101,8 +110,12 @@ export function AnalysisWorkspaceView() {
     (selectedId && thread.find((m) => m.id === selectedId && !isGeneralAnswer(m))) || newest;
   const viewingEarlier = latest !== null && latest !== newest;
   const latestId = latest?.id ?? null;
-  useEffect(() => setPanelTab(0), [latestId]);
-  const chartPanels: ChartViewSpec[] =
+  useEffect(() => {
+    setPanelTab(0);
+    setCustom(null);
+    setSwaps({});
+  }, [latestId]);
+  const allPanels: ChartViewSpec[] =
     latest?.chartViews && latest.chartViews.length > 0
       ? latest.chartViews
       : latest && latest.compatibleCharts.length > 0
@@ -129,6 +142,34 @@ export function AnalysisWorkspaceView() {
           ]
         : [];
 
+  // One chart of each type, whatever was stored with the answer: the buttons are named by type.
+  const basePanels = allPanels.filter((panel, i) => allPanels.findIndex((other) => other.chartKind === panel.chartKind) === i);
+
+  // "Explore combinations": any columns of the answer table, drawn as one more tab.
+  const labelOf = (key: string) => key.replace(/_/g, " ");
+  const exploreRows = (latest?.tableRows ?? []) as Row[];
+  const exploreColumns = latest?.tableColumns ?? [];
+  const exploreKinds = columnKinds(exploreColumns, exploreRows);
+  const firstNumeric = exploreColumns.find((c) => exploreKinds[c] === "number") ?? "";
+  const firstText = exploreColumns.find((c) => exploreKinds[c] === "text") ?? exploreColumns[0] ?? "";
+  const first = basePanels[0];
+  const startingSpec: CustomSpec = custom ?? {
+    kind: first && exploreKinds[first.chartYKey] === "number" ? first.chartKind : "BAR",
+    x: first && exploreColumns.includes(first.chartXKey) ? first.chartXKey : firstText,
+    y: first && exploreKinds[first.chartYKey] === "number" ? first.chartYKey : firstNumeric,
+    series: first?.chartSeriesKey && exploreColumns.includes(first.chartSeriesKey) ? first.chartSeriesKey : "",
+    combine: defaultCombine(first?.chartKind ?? "BAR"),
+  };
+  // The last tab, "Custom chart", is always there when the table has a category-and-number pair; it opens the picker.
+  const customAvailable = basePanels.length > 0 && exploreColumns.length >= 2 && firstNumeric !== "" && exploreRows.length > 0;
+  const customBuilt = customAvailable ? customView(startingSpec, exploreRows, labelOf) : null;
+  const chartPanels: ChartViewSpec[] = customBuilt ? [...basePanels, customBuilt.view] : basePanels;
+  const customIndex = customBuilt ? basePanels.length : -1;
+  // A chart's measure (and what goes across) can be switched in place; the custom chart has its own picker.
+  const effective = (i: number): ChartViewSpec =>
+    i === customIndex ? chartPanels[i]! : swapColumns(chartPanels[i]!, swaps[i], labelOf);
+  const changeCustom = (next: CustomSpec) => setCustom(next);
+
   // Finished answers only: a pending question turning into its answer must still count as new content.
   const turnCount = thread.length;
   useEffect(() => {
@@ -154,7 +195,7 @@ export function AnalysisWorkspaceView() {
   };
   const showJump = !atBottom && turnCount > seenCount;
 
-  const tabbed = chartPanels.length > 1;
+  const tabbed = chartPanels.length > 1; // one big chart, with buttons to switch between the charts
   const activePanel = Math.min(panelTab, Math.max(0, chartPanels.length - 1));
   const shownPanels = tabbed ? [activePanel] : chartPanels.map((_, i) => i);
 
@@ -336,6 +377,7 @@ export function AnalysisWorkspaceView() {
           pins={pins}
           suggestions={thread.length === 0 && !pendingQuestion ? suggestions : []}
           onAsk={onSubmit}
+          guideOpen={thread.length === 0 && !pendingQuestion}
           onUnpin={togglePin}
           pinsPersist={activeDataset?.remember === true}
         />
@@ -410,7 +452,7 @@ export function AnalysisWorkspaceView() {
           tabIndex={0}
           className={`min-h-0 flex-1 p-4 ${
             activeTab === "chart"
-              ? "flex flex-col overflow-hidden"
+              ? "flex flex-col overflow-y-auto"
               : "overflow-auto"
           }`}
         >
@@ -419,14 +461,72 @@ export function AnalysisWorkspaceView() {
               Run an analysis to inspect charts, SQL, and methodology.
             </p>
           ) : activeTab === "chart" ? (
-            <div className="flex min-h-0 flex-1 items-stretch justify-center">
+            <div className="flex flex-1 items-stretch justify-center">
               {chartPanels.length > 0 && latest.chartData.length > 0 ? (
                 <div className="flex w-full flex-1 flex-col gap-3">
-                  {tabbed && (
-                    <ChartTabs
-                      titles={chartPanels.map((panel) => panel.chartTitle ?? "")}
-                      active={activePanel}
-                      onSelect={setPanelTab}
+                  <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+                    <ChartSummary
+                      panel={effective(activePanel)}
+                      custom={activePanel === customIndex}
+                      label={labelOf}
+                      choices={activePanel === customIndex ? undefined : chartChoices(latest.chartData as Row[], chartPanels[activePanel]!)}
+                      onSwap={(patch) => setSwaps((prev) => ({ ...prev, [activePanel]: { ...prev[activePanel], ...patch } }))}
+                    />
+                  <div className="ml-auto flex flex-wrap items-center justify-end gap-x-4 gap-y-2">
+                    {tabbed ? (
+                      <ChartTabs
+                        labels={tabNames(chartPanels).map((name, i) => (i === customIndex ? "Custom chart" : name))}
+                        active={activePanel}
+                        onSelect={setPanelTab}
+                      />
+                    ) : null}
+                    <div className="flex items-center gap-2 border-l border-[#e6e4eb] pl-3">
+                      <div className="flex gap-0.5 rounded-lg bg-[#f1ecf8] p-0.5" role="group" aria-label="Chart library">
+                        {([
+                          ["echarts", "ECharts", "Draw the charts with Apache ECharts"],
+                          ["plotly", "Plotly", "Draw the charts with Plotly"],
+                        ] as const).map(([engine, label, hint]) => (
+                          <button
+                            key={engine}
+                            type="button"
+                            title={hint}
+                            aria-pressed={chartEngine === engine}
+                            onClick={() => setChartEngine(engine)}
+                            className={`rounded-md px-2.5 py-1 text-[12.5px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4e2a84] ${
+                              chartEngine === engine
+                                ? "bg-white font-semibold text-[#4e2a84] shadow-[0_1px_2px_rgba(78,42,132,0.15)]"
+                                : "text-[#55525e] hover:text-[#1c1a22]"
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={saving}
+                        title={saveFailed ? "The image could not be saved. Try again." : "Save this chart as a PNG image"}
+                        onClick={async () => {
+                          setSaving(true);
+                          const ok = (await exportRef.current?.()) ?? false;
+                          setSaveFailed(!ok);
+                          setSaving(false);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#d4d0dd] bg-white px-2.5 py-1 text-[12.5px] font-medium text-[#3d3a45] hover:border-[#4e2a84] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4e2a84]"
+                      >
+                        {saveFailed ? "Try saving again" : saving ? "Saving…" : "Save image"}
+                      </button>
+                    </div>
+                  </div>
+                  </div>
+                  {activePanel === customIndex && customIndex >= 0 && (
+                    <ChartExplorer
+                      labels={Object.fromEntries(exploreColumns.map((c) => [c, labelOf(c)]))}
+                      spec={startingSpec}
+                      onChange={changeCustom}
+                      onReset={() => setCustom(null)}
+                      active={custom !== null}
+                      combos={allCombos(exploreColumns, exploreKinds, exploreRows)}
                     />
                   )}
                   <div
@@ -436,7 +536,7 @@ export function AnalysisWorkspaceView() {
                     className="flex w-full flex-1 flex-col"
                   >
                     {shownPanels.map((index) => {
-                      const panel = chartPanels[index]!;
+                      const panel = effective(index);
                       const selectedForPanel =
                         panelChartKinds[index] !== undefined &&
                         panel.compatibleCharts.includes(panelChartKinds[index]!)
@@ -447,6 +547,7 @@ export function AnalysisWorkspaceView() {
                       const effectiveChart = pickChartKind(panel, selectedForPanel);
                       const slice: AnalysisResult = {
                         ...latest,
+                        ...(index === customIndex && customBuilt ? { chartData: customBuilt.rows } : {}),
                         chartKind: panel.chartKind,
                         compatibleCharts: panel.compatibleCharts,
                         chartXKey: panel.chartXKey,
@@ -462,75 +563,38 @@ export function AnalysisWorkspaceView() {
                         chartDescription: panel.chartDescription,
                       };
                       return (
-                        <div
+                        <figure
                           key={`${panel.chartTitle ?? "chart"}-${index}`}
-                          className="flex min-h-0 flex-1 flex-col gap-3"
+                          className="flex flex-1 flex-col gap-2"
                         >
-                          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-                            {panel.compatibleCharts.length > 1 ? (
-                              <div
-                                className="flex flex-wrap gap-0.5 rounded-lg bg-[#f1ecf8] p-0.5"
-                                role="group"
-                                aria-label="Chart type"
-                              >
-                                {panel.compatibleCharts.map((k) => (
-                                  <button
-                                    key={k}
-                                    type="button"
-                                    aria-pressed={effectiveChart === k}
-                                    onClick={() =>
-                                      tabbed
-                                        ? setPanelChartKinds((prev) => ({ ...prev, [index]: k }))
-                                        : setChartKind(k)
-                                    }
-                                    className={`rounded-md px-2.5 py-1 text-[12px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4e2a84] ${
-                                      effectiveChart === k
-                                        ? "bg-white font-semibold text-[#4e2a84] shadow-[0_1px_2px_rgba(78,42,132,0.15)]"
-                                        : "text-[#55525e] hover:text-[#1c1a22]"
-                                    }`}
-                                  >
-                                    {CHART_LABELS[k]}
-                                  </button>
-                                ))}
-                              </div>
-                            ) : (
-                              <span />
-                            )}
-                            <div className="flex items-center gap-1.5 text-[12px] text-[#6b6875]">
-                              <span id="chart-renderer-label">Drawn with</span>
-                              <div className="flex gap-0.5 rounded-lg bg-[#f1ecf8] p-0.5" role="group" aria-labelledby="chart-renderer-label">
-                                {([
-                                  ["echarts", "ECharts"],
-                                  ["plotly", "Plotly"],
-                                ] as const).map(([engine, label]) => (
-                                  <button
-                                    key={engine}
-                                    type="button"
-                                    aria-pressed={chartEngine === engine}
-                                    onClick={() => setChartEngine(engine)}
-                                    className={`rounded-md px-2.5 py-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4e2a84] ${
-                                      chartEngine === engine
-                                        ? "bg-white font-semibold text-[#4e2a84] shadow-[0_1px_2px_rgba(78,42,132,0.15)]"
-                                        : "text-[#55525e] hover:text-[#1c1a22]"
-                                    }`}
-                                  >
-                                    {label}
-                                  </button>
-                                ))}
-                              </div>
+                          {!tabbed && panel.compatibleCharts.length > 1 ? (
+                            <div className="flex flex-wrap gap-0.5 self-start rounded-lg bg-[#f1ecf8] p-0.5" role="group" aria-label="Chart type">
+                              {panel.compatibleCharts.map((k) => (
+                                <button
+                                  key={k}
+                                  type="button"
+                                  aria-pressed={effectiveChart === k}
+                                  onClick={() => setChartKind(k)}
+                                  className={`rounded-md px-2.5 py-1 text-[12px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4e2a84] ${
+                                    effectiveChart === k
+                                      ? "bg-white font-semibold text-[#4e2a84] shadow-[0_1px_2px_rgba(78,42,132,0.15)]"
+                                      : "text-[#55525e] hover:text-[#1c1a22]"
+                                  }`}
+                                >
+                                  {CHART_LABELS[k]}
+                                </button>
+                              ))}
+                            </div>
+                          ) : null}
+                          <div className="flex min-h-[420px] flex-1 items-stretch justify-center">
+                            <div className="mx-auto h-full min-h-[420px] w-full max-w-5xl">
+                              <AnalysisChart result={slice} chartKind={effectiveChart} engine={chartEngine} exportHandle={exportRef} />
                             </div>
                           </div>
-                          <div className="flex min-h-[380px] flex-1 items-stretch justify-center">
-                            <div className="mx-auto h-full min-h-[380px] w-full max-w-4xl">
-                              <AnalysisChart result={slice} chartKind={effectiveChart} engine={chartEngine} />
-                            </div>
-                          </div>
-                          {tabbed && panel.chartDescription && (
-                            <p className="mx-auto w-full max-w-4xl text-[12.5px] leading-relaxed text-[#55525e]">
-                              {panel.chartDescription}
-                            </p>
+                          {panel.chartDescription && (
+                            <p className="text-[12.5px] leading-relaxed text-[#55525e]">{panel.chartDescription}</p>
                           )}
-                        </div>
+                        </figure>
                       );
                     })}
                   </div>
@@ -762,7 +826,7 @@ function ChatTurn({
               {msg.headline}
             </h3>
             {msg.reused ? <ReusedNote reused={msg.reused} onRerun={onRetry} busy={busy} /> : null}
-            {msg.crossCheck?.category === "general_answer" ? (
+            {msg.crossCheck?.category === "general_answer" || msg.clarification ? (
               <RichText text={interpretation} className="mb-3" />
             ) : (
               <p className="mb-3 whitespace-pre-line text-[14px] leading-relaxed text-[#3d3a45]">

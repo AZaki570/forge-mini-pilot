@@ -1,3 +1,5 @@
+import { isFrequencyTable, markColor, quartileMarks, shareText, sortedBins } from "./histogram";
+import { isAdditiveMeasure } from "./chartRecommendations";
 import type {
   CustomSeriesRenderItemAPI,
   CustomSeriesRenderItemParams,
@@ -267,16 +269,24 @@ export function buildEChartsOption(
   if (chartKind === "KAPLAN_MEIER") return buildKaplanMeierOption(result, hints);
   if (chartKind === "FOREST") return buildForestOption(result, hints);
 
-  const { chartData, chartXKey, chartYKey } = result;
-  const chartSeriesKey = resolveSeriesKey(result);
+  const { chartXKey, chartYKey } = result;
+  // A histogram is a frequency table drawn as touching bars along the number line, with Q1, median and Q3 marked.
+  const histogram =
+    chartKind === "HISTOGRAM" && !result.chartSeriesKey && isFrequencyTable(result.chartData, chartXKey, chartYKey);
+  const chartData = histogram ? sortedBins(result.chartData, chartXKey) : result.chartData;
+  const marks = histogram ? quartileMarks(chartData, chartXKey, chartYKey) : [];
+  // A heatmap needs its series even when every x value occurs once (it is then a sparse grid, not a bar).
+  const chartSeriesKey = chartKind === "HEATMAP" || chartKind === "SANKEY" ? result.chartSeriesKey : resolveSeriesKey(result);
   // Pie charts have one measure. If a grouping series exists, use grouped bars
   // so that dimension remains visible rather than silently discarding it.
   const effectiveChart =
     (chartKind === "PIE" || chartKind === "DONUT") && chartSeriesKey
       ? "BAR"
-      : chartKind === "HEATMAP" && !chartSeriesKey
+      : (chartKind === "HEATMAP" || chartKind === "SANKEY") && !chartSeriesKey
         ? "BAR"
-        : chartKind;
+        : chartKind === "HISTOGRAM"
+          ? "BAR"
+          : chartKind;
   const xValues = [...new Set(chartData.map((row) => row[chartXKey]))];
   const groups = chartSeriesKey
     ? [...new Set(chartData.map((row) => String(row[chartSeriesKey] ?? "Unspecified")))]
@@ -327,6 +337,49 @@ export function buildEChartsOption(
             value: toNumber(row[chartYKey]) ?? 0,
           })),
           emphasis: { scale: true, scaleSize: 6 },
+        },
+      ],
+    };
+  }
+
+  if (effectiveChart === "SANKEY" && chartSeriesKey) {
+    // Source and target values get their own nodes, so a value on both sides never forms a loop (ECharts rejects cycles).
+    const flows = chartData
+      .map((row) => ({
+        source: `s|${String(row[chartXKey] ?? "Unspecified")}`,
+        target: `t|${String(row[chartSeriesKey] ?? "Unspecified")}`,
+        value: toNumber(row[chartYKey]) ?? 0,
+      }))
+      .filter((flow) => flow.value > 0);
+    const nodeNames = [...new Set(flows.flatMap((flow) => [flow.source, flow.target]))];
+    const nodeLabel = (name: string) => name.slice(2);
+    return {
+      ...common,
+      tooltip: {
+        ...TOOLTIP,
+        trigger: "item",
+        formatter: (raw: unknown) => {
+          const p = raw as { dataType?: string; name?: string; data?: { source?: string; target?: string; value?: number } };
+          return p.dataType === "edge" && p.data
+            ? `${nodeLabel(p.data.source ?? "")} → ${nodeLabel(p.data.target ?? "")}<br/>${formatNumber(p.data.value)}`
+            : nodeLabel(p.name ?? "");
+        },
+      },
+      series: [
+        {
+          type: "sankey",
+          top: topPad,
+          bottom: 16,
+          left: 16,
+          right: 120,
+          nodeGap: 10,
+          nodeWidth: 14,
+          draggable: false,
+          emphasis: { focus: "adjacency" },
+          lineStyle: { color: "gradient", opacity: 0.35, curveness: 0.5 },
+          label: { fontSize: 12, color: CHART_INK, formatter: (p: { name: string }) => nodeLabel(p.name) },
+          data: nodeNames.map((name) => ({ name })),
+          links: flows,
         },
       ],
     };
@@ -408,7 +461,12 @@ export function buildEChartsOption(
   const isArea = effectiveChart === "AREA";
   const isLineFamily = effectiveChart === "LINE" || effectiveChart === "AREA";
   const multi = groups.length > 1;
-  const showValueLabels = !multi && xValues.length <= 12 && !isScatter;
+  const showValueLabels = !multi && xValues.length <= 12 && !isScatter && !histogram;
+  // Counts of one measure are labelled with their share of the total: "420 (60%)".
+  const yTotal = chartData.reduce((sum, row) => sum + (toNumber(row[chartYKey]) ?? 0), 0);
+  const showShare =
+    !multi && !isLineFamily && isAdditiveMeasure(chartYKey) && yTotal > 0 && chartData.every((row) => (toNumber(row[chartYKey]) ?? 0) >= 0);
+  const barText = (v: unknown) => (showShare ? shareText(toNumber(v as number | null), yTotal) : valueFmt(v));
   const legend = multi
     ? { bottom: 0, type: "scroll" as const, icon: "circle", itemWidth: 8, itemHeight: 8 }
     : undefined;
@@ -465,7 +523,7 @@ export function buildEChartsOption(
           }),
           itemStyle: { color: CHART_COLORS[index % CHART_COLORS.length], borderRadius: [0, 6, 6, 0] },
           label: showValueLabels
-            ? { show: true, position: "right" as const, fontSize: 12, color: CHART_INK, textBorderColor: "#ffffff", textBorderWidth: 3, formatter: (p: { value?: unknown }) => valueFmt(p.value) }
+            ? { show: true, position: "right" as const, fontSize: 12, color: CHART_INK, textBorderColor: "#ffffff", textBorderWidth: 3, formatter: (p: { value?: unknown }) => barText(p.value) }
             : undefined,
           labelLayout: { hideOverlap: true },
           emphasis: { focus: "series" as const },
@@ -529,10 +587,32 @@ export function buildEChartsOption(
         borderRadius: isStacked ? 0 : [6, 6, 0, 0],
       },
       label: showValueLabels
-        ? { show: true, position: "top" as const, fontSize: 12, color: CHART_INK, textBorderColor: "#ffffff", textBorderWidth: 3, formatter: (p: { value?: unknown }) => valueFmt(p.value) }
+        ? { show: true, position: "top" as const, fontSize: 12, color: CHART_INK, textBorderColor: "#ffffff", textBorderWidth: 3, formatter: (p: { value?: unknown }) => barText(p.value) }
         : undefined,
       labelLayout: { hideOverlap: true },
       emphasis: { focus: "series" as const },
+      ...(histogram
+        ? {
+            barCategoryGap: "0%",
+            barMaxWidth: undefined,
+            // as on the variable dictionary page: light bins, the bin holding the median in the darker blue
+            data: data.map((value, i) => ({
+              value,
+              itemStyle: { color: i === marks.find((m) => m.name === "Median")?.index ? "#2a78d6" : "#86b6ef", borderColor: "#ffffff", borderWidth: 1 },
+            })),
+            markLine: {
+              silent: true,
+              symbol: "none",
+              animation: false,
+              data: marks.map((m) => ({
+                xAxis: m.index,
+                name: m.name,
+                lineStyle: { color: markColor(m.name), type: "dashed" as const, width: 2 },
+                label: { formatter: `${m.name}: ${m.at}`, fontSize: 11, color: CHART_INK, position: "end" as const },
+              })),
+            },
+          }
+        : {}),
     };
   });
 

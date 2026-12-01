@@ -4,8 +4,10 @@
  */
 export type Inline = { kind: "text" | "bold" | "italic" | "code"; text: string };
 export type ListItem = { inline: Inline[]; sub: Inline[][] };
+export type Align = "left" | "right" | "center";
 export type Block =
   | { type: "p"; inline: Inline[] }
+  | { type: "table"; header: Inline[][]; rows: Inline[][][]; align: Align[] }
   | { type: "ul" | "ol"; items: ListItem[] };
 
 const INLINE = /(\*\*[^*]+?\*\*|`[^`]+?`|(?<![*\w])\*[^*\s][^*]*?\*(?![*\w]))/g;
@@ -32,6 +34,30 @@ export function parseInline(text: string): Inline[] {
 const BULLET = /^(\s*)[*\-•]\s+(.*)$/;
 const NUMBERED = /^(\s*)\d+[.)]\s+(.*)$/;
 
+const SEPARATOR_CELL = /^\s*:?-{2,}:?\s*$/;
+
+function splitRow(line: string): string[] {
+  const body = line.trim().replace(/^\|/, "").replace(/\|$/, "");
+  return body.split(/(?<!\\)\|/).map((cell) => cell.replace(/\\\|/g, "|").trim());
+}
+
+/** A pipe table: a header row, a separator row (---, :---:) and the body rows; null when the lines are not a table. */
+function parseTable(lines: string[]): Block | null {
+  if (lines.length < 2) return null;
+  const header = splitRow(lines[0]!);
+  const separator = splitRow(lines[1]!);
+  if (header.length < 2 || separator.length !== header.length || !separator.every((cell) => SEPARATOR_CELL.test(cell))) return null;
+  const align: Align[] = separator.map((cell) =>
+    cell.startsWith(":") && cell.endsWith(":") ? "center" : cell.endsWith(":") ? "right" : "left",
+  );
+  const rows = lines.slice(2).map((line) => {
+    const cells = splitRow(line);
+    while (cells.length < header.length) cells.push("");
+    return cells.slice(0, header.length).map(parseInline);
+  });
+  return { type: "table", header: header.map(parseInline), rows, align };
+}
+
 export function parseBlocks(text: string): Block[] {
   const blocks: Block[] = [];
   let paragraph: string[] = [];
@@ -44,8 +70,22 @@ export function parseBlocks(text: string): Block[] {
     if (list) blocks.push(list);
     list = null;
   };
-  for (const raw of (text ?? "").replace(/\r\n/g, "\n").split("\n")) {
-    const line = raw.replace(/\s+$/, "");
+  const lines = (text ?? "").replace(/\r\n/g, "\n").split("\n");
+  for (let n = 0; n < lines.length; n++) {
+    const line = lines[n]!.replace(/\s+$/, "");
+    if (line.trimStart().startsWith("|")) {
+      const rows: string[] = [];
+      let end = n;
+      while (end < lines.length && lines[end]!.trimStart().startsWith("|")) rows.push(lines[end++]!);
+      const table = parseTable(rows);
+      if (table) {
+        flush();
+        close();
+        blocks.push(table);
+        n = end - 1;
+        continue;
+      }
+    }
     if (!line.trim()) {
       flush();
       close();

@@ -72,7 +72,6 @@ function InsightsBody({ dataset: activeDataset }: { dataset: Dataset }) {
   const [showAllAuto, setShowAllAuto] = useState(false);
   const [moreHeat, setMoreHeat] = useState(false);
   const [morePairs, setMorePairs] = useState(false);
-  const [showAllGaps, setShowAllGaps] = useState(false);
   const [effectIdx, setEffectIdx] = useState(0);
   const [profileQuery, setProfileQuery] = useState("");
   const [showAllProfile, setShowAllProfile] = useState(false);
@@ -87,7 +86,6 @@ function InsightsBody({ dataset: activeDataset }: { dataset: Dataset }) {
   const heat = moreHeat && matrixMore ? matrixMore : matrix;
   const pair = pairList[scatterPairIdx] ?? pairList[0];
   const scatterData = pair ? scatterSample(activeDataset, pair.varA, pair.varB) : [];
-  const missingRows = insights.missingness.filter((r) => r.missingPct > 0);
   const jump = (id: string) =>
     document.getElementById(`insight-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
   const histograms = showAllHistograms ? plan.distributions : plan.distributions.slice(0, 6);
@@ -102,32 +100,6 @@ function InsightsBody({ dataset: activeDataset }: { dataset: Dataset }) {
         <div id="insight-quality" className="scroll-mt-14" />
         <SectionTitle title="Data quality" />
         <div className="insight-in mb-8 grid gap-4 lg:grid-cols-3">
-          <div className="lg:col-span-2">
-            <ChartCard
-              title={missingRows.length > 0 ? `${missingRows.length} of ${overview.columnCount} variables ${missingRows.length === 1 ? "has" : "have"} gaps` : "No missing values"}
-              subtitle={
-                missingRows.length > 0
-                  ? plan.grain.repeated
-                    ? `Share with no recorded value, biggest gaps first. Patient-level variables are counted per ${plan.grain.entityPlural.replace(/s$/, "")}, daily ones per ICU day.`
-                    : `Share of ${unit} with no recorded value, biggest gaps first.`
-                  : undefined
-              }
-            >
-              {missingRows.length === 0 ? (
-                <p className="flex min-h-[160px] items-center text-[14px] text-[#3d3a45]">
-                  No blank cells in any of the {overview.columnCount} variables.
-                </p>
-              ) : (
-                <GapList
-                  rows={missingRows}
-                  total={(basis) => (basis === "patients" ? patientsTotal : overview.rowCount)}
-                  unitOf={per}
-                  expanded={showAllGaps}
-                  onToggle={() => setShowAllGaps((v) => !v)}
-                />
-              )}
-            </ChartCard>
-          </div>
           <ChartCard title="What kinds of variables" subtitle="Numeric variables hold measurements. Categorical ones hold groups like sex or race.">
             <InsightChart
               option={typeMixOption(insights.typeMix)}
@@ -674,57 +646,6 @@ function InsightsBody({ dataset: activeDataset }: { dataset: Dataset }) {
           <div key={id}>{sections[id]}</div>
         ))}
       </div>
-    </div>
-  );
-}
-
-/** Variables with gaps as a ranked list: name, a bar for the share missing, and the count. */
-function GapList({
-  rows,
-  total,
-  unitOf,
-  expanded,
-  onToggle,
-}: {
-  rows: { variable: string; missing: number; missingPct: number; basis?: "patients" | "days" }[];
-  total: (basis: "patients" | "days" | undefined) => number;
-  unitOf: (basis: "patients" | "days" | undefined) => string;
-  expanded: boolean;
-  onToggle: () => void;
-}) {
-  const LIMIT = 8;
-  const shown = expanded ? rows : rows.slice(0, LIMIT);
-  return (
-    <div>
-      <ul className="divide-y divide-[#eeebf3]">
-        {shown.map((r) => {
-          const severe = r.missingPct >= 25;
-          const warn = r.missingPct >= 5;
-          return (
-            <li key={r.variable} className="grid grid-cols-[minmax(0,1fr)_minmax(60px,120px)_auto] items-center gap-3 py-2">
-              <span className="truncate text-[14px] text-[#1c1a22]" title={r.variable}>
-                {r.variable}
-              </span>
-              <span aria-hidden className="h-2 overflow-hidden rounded-full bg-[#eeebf3]">
-                <span
-                  className="block h-full rounded-full"
-                  style={{ width: `${Math.max(2, Math.min(100, r.missingPct))}%`, background: severe ? "#b91c1c" : warn ? "#d97706" : "#86b6ef" }}
-                />
-              </span>
-              <span className="min-w-[120px] text-right text-[13px] tabular-nums text-[#55525e]">
-                <span className={severe ? "font-semibold text-[#b91c1c]" : "font-semibold text-[#1c1a22]"}>{fmtNum(r.missingPct, 1)}%</span>
-                {" · "}
-                {r.missing.toLocaleString("en-US")} of {total(r.basis).toLocaleString("en-US")} {unitOf(r.basis)}
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-      {rows.length > LIMIT && (
-        <button type="button" onClick={onToggle} className="mt-2 text-[13px] font-semibold text-[#4e2a84] hover:underline">
-          {expanded ? "Show fewer" : `Show all ${rows.length}`}
-        </button>
-      )}
     </div>
   );
 }

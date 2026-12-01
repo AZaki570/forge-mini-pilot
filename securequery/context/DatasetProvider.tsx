@@ -1,5 +1,6 @@
 "use client";
 
+import { classifyTurn, questionWithClarification, withoutNewMarker } from "@/lib/clarification";
 import {
   createContext,
   useCallback,
@@ -608,11 +609,16 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
         if (!agentReachable) throw new Error("AGENT_OFFLINE");
         await ensureAgentDataset();
         if (controller.signal.aborted) return;
-        const history = buildConversationHistory(thread, trimmed);
+        // A new question starts clean: no earlier turns, and no pairing with a clarification it does not answer.
+        const kind = classifyTurn(thread, trimmed);
+        const isNew = kind === "new";
+        const history = isNew ? [] : buildConversationHistory(thread, trimmed);
+        // An answer to a clarification goes with the original question and what was asked (see lib/clarification.ts).
+        const sent = isNew ? withoutNewMarker(trimmed) : questionWithClarification(thread, trimmed);
         const run = () =>
           querySqlAgentStream(
             activeDataset.id,
-            trimmed,
+            sent,
             (message, phase) => setAgentProgress({ message, phase }),
             history,
             { signal: controller.signal, fresh: options.fresh },
@@ -629,7 +635,7 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
           result = await run();
         }
         if (controller.signal.aborted) return;
-        setThread((prev) => [...prev, result]);
+        setThread((prev) => [...prev, sent === trimmed || isNew ? result : { ...result, question: trimmed }]);
       } catch (err) {
         // A stopped analysis leaves no answer behind and does not fall back to the offline parser.
         if (controller.signal.aborted) return;

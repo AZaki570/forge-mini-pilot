@@ -1,10 +1,20 @@
 "use client";
 
-import { useLayoutEffect, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useState, type RefObject } from "react";
 import { ArrowUp, Pin, Square, X } from "lucide-react";
 import type { Pin as PinItem } from "@/lib/persist";
 
 const MAX_HEIGHT_PX = 168;
+
+/** What a good question names. Plain words, no jargon, so anyone can use it. */
+const ASK_TIPS: { label: string; text: string }[] = [
+  { label: "Who", text: "Say which patients to include, for example age 65 or older, or patients who were ventilated." },
+  { label: "What to measure", text: "Name each measure: a count of patients, a mortality rate, an average length of stay." },
+  { label: "How to group", text: "Say what to split by, for example by diagnosis category, or in bands such as 1-2, 3-5 and 6+ days." },
+  { label: "When", text: "Give the window if it matters, such as the first three ICU days or the last day of the stay." },
+  { label: "Return format", text: "Say exactly what you want back: one table, which columns it should have, one number, counts or percentages or both, or a particular chart." },
+  { label: "Wording", text: "Use the names in the Variable Dictionary. If a term could mean two things, say which one." },
+];
 
 /**
  * The question box: one rounded field that grows with its text. Enter sends, Shift+Enter adds a line,
@@ -23,6 +33,7 @@ export function ChatComposer({
   onUnpin,
   pinsPersist,
   placeholder = "Ask a question",
+  guideOpen = false,
   hint = "Enter to send · Shift+Enter for a new line · / to focus",
 }: {
   value: string;
@@ -39,7 +50,11 @@ export function ChatComposer({
   pinsPersist: boolean;
   placeholder?: string;
   hint?: string;
+  /** Open the "how to ask" guide: on the first visit to the page, before any question has been asked. */
+  guideOpen?: boolean;
 }) {
+  const [guide, setGuide] = useState(guideOpen);
+  useEffect(() => setGuide(guideOpen), [guideOpen]);
   // Grow to fit the text, up to a cap, then scroll inside the box.
   useLayoutEffect(() => {
     const el = inputRef.current;
@@ -102,6 +117,43 @@ export function ChatComposer({
         </div>
       )}
 
+      <details
+        open={guide}
+        onToggle={(e) => setGuide((e.currentTarget as HTMLDetailsElement).open)}
+        className="mb-3 rounded-lg border border-[#c9b8e6] bg-[#f4f0fa] text-[13px] text-[#3d3a45]"
+      >
+        <summary className="cursor-pointer select-none px-3.5 py-2 text-[14px] font-semibold text-[#3b1f66] focus-visible:outline-2 focus-visible:outline-[#4e2a84]">
+          Read this first: how to ask for the best results
+        </summary>
+        <div className="space-y-2.5 px-3.5 pb-3.5 pt-1">
+          <p className="text-[14px] leading-relaxed text-[#1c1a22]">
+            <strong className="font-semibold">Specificity matters a lot.</strong> The more specific the question, the better the
+            answer. You can even say the exact format you want back, such as the columns of the table or the kind of chart.
+          </p>
+          <ul className="space-y-1.5">
+            {ASK_TIPS.map((tip) => (
+              <li key={tip.label}>
+                <span className="font-semibold text-[#1c1a22]">{tip.label}.</span> {tip.text}
+              </li>
+            ))}
+          </ul>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <p className="rounded-md bg-white px-3 py-2 text-[#55525e]">
+              <span className="font-semibold text-[#1c1a22]">Vague:</span> &ldquo;How did the older patients do?&rdquo;
+            </p>
+            <p className="rounded-md bg-white px-3 py-2 text-[#55525e]">
+              <span className="font-semibold text-[#1c1a22]">Specific:</span> &ldquo;Among patients aged 65 or older, show the
+              number of patients and the in-hospital mortality rate for each diagnosis category, as one table with a column for
+              each.&rdquo;
+            </p>
+          </div>
+          <p className="text-[#55525e]">
+            Ask one thing at a time when you can. A question with a second table that is grouped differently is answered in
+            parts, and a vague question may come back with a question of its own.
+          </p>
+        </div>
+      </details>
+
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -112,6 +164,8 @@ export function ChatComposer({
         <textarea
           ref={inputRef}
           name="question"
+          data-bare-focus
+          style={{ outline: "none" }} // the box around it draws the focus ring; the app-wide ring would nest a second one
           rows={1}
           autoComplete="off"
           value={value}

@@ -11,6 +11,8 @@ const TYPE_FOR_KIND: Record<ChartKind, string> = {
   STACKED_BAR: "stacked_bar",
   HORIZONTAL_BAR: "horizontal_bar",
   HEATMAP: "heatmap",
+  SANKEY: "sankey",
+  HISTOGRAM: "histogram",
   KAPLAN_MEIER: "kaplan_meier",
   FOREST: "forest",
 };

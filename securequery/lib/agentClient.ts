@@ -1,7 +1,6 @@
 import { mapHowComputed } from "./howComputed";
 import { mapReused } from "./reused";
 import { pickRecommendedCharts } from "./chartRecommendations";
-import { usefulCharts } from "./chartUsefulness";
 import type { AnalysisResult, ChartKind, ChartViewSpec, CrossCheckResult, PrepIssue } from "./types";
 
 /** JSON shape returned by FastAPI `SQLAgentOutput`. */
@@ -21,6 +20,13 @@ export interface FinalResultPayload {
     rows: Record<string, unknown>[];
     row_count: number;
     truncated: boolean;
+  } | null;
+  /** Set when the charts need the table reshaped (one row per measure); the charts' axes name its columns. */
+  /** True when the question named the chart: only that chart was made, with no other kinds offered. */
+  chart_requested?: boolean;
+  chart_data?: {
+    columns: { key: string; label: string; data_type: string }[];
+    rows: Record<string, unknown>[];
   } | null;
   presentation?: AgentPresentationPayload | null;
   presentations?: AgentPresentationPayload[] | null;
@@ -124,6 +130,8 @@ function presentationToChart(presentation?: FinalResultPayload["presentation"]):
   if (t === "stacked_bar") return "STACKED_BAR";
   if (t === "horizontal_bar") return "HORIZONTAL_BAR";
   if (t === "heatmap") return "HEATMAP";
+  if (t === "sankey") return "SANKEY";
+  if (t === "histogram") return "HISTOGRAM";
   if (t === "kaplan_meier") return "KAPLAN_MEIER";
   if (t === "forest") return "FOREST";
   if (t === "bar") return "BAR";
@@ -134,6 +142,7 @@ function buildChartView(
   presentation: NonNullable<FinalResultPayload["presentation"]>,
   tableColumns: string[],
   chartData: Record<string, string | number | null>[],
+  withAlternatives = false,
 ): ChartViewSpec | null {
   const t = presentation.type ?? "";
   if (
@@ -146,6 +155,8 @@ function buildChartView(
       "stacked_bar",
       "horizontal_bar",
       "heatmap",
+      "sankey",
+      "histogram",
       "kaplan_meier",
       "forest",
     ].includes(t)
@@ -165,15 +176,17 @@ function buildChartView(
     chartYKey: yKey,
     chartSeriesKey: seriesKey,
   });
-  // The visualization agent's choice leads; data-shape ranking fills in the alternatives.
-  // A fallback guess is only a hint, so the data shape leads in that case.
+  // Each chart the server sends is one tab and is drawn as the kind it chose. Only when the server sent a single chart
+  // does the data-shape ranking add the other kinds as switchable alternatives; with several tabs the alternatives
+  // would repeat what the other tabs already show (four tabs of four kinds each is sixteen charts).
+  // (A lone fallback guess is only a hint, so the data shape leads in that case.)
   const leading =
-    presentation.source !== "inferred" && compatibleCharts.includes(requested)
+    compatibleCharts.includes(requested) && !(withAlternatives && presentation.source === "inferred")
       ? requested
       : (compatibleCharts[0] ?? requested);
   return {
     chartKind: leading,
-    compatibleCharts: [leading, ...compatibleCharts.filter((k) => k !== leading)],
+    compatibleCharts: withAlternatives ? [leading, ...compatibleCharts.filter((k) => k !== leading)] : [leading],
     chartXKey: xKey,
     chartYKey: yKey,
     chartSeriesKey: seriesKey,
@@ -209,24 +222,30 @@ export function mapAgentResultToAnalysis(
   // A disagreed answer must never show a number, table or chart, even if one was sent.
   const disagreed = crossCheck?.status === "disagreed";
 
-  const chartData = (disagreed ? [] : data?.rows ?? []).map((row) => {
-    const out: Record<string, string | number | null> = {};
-    for (const [k, v] of Object.entries(row)) {
-      out[k] =
-        typeof v === "number" || typeof v === "string"
-          ? v
-          : v === null || v === undefined
-            ? null
-            : String(v);
-    }
-    return out;
-  });
+  const toCells = (rows: Record<string, unknown>[]) =>
+    rows.map((row) => {
+      const out: Record<string, string | number | null> = {};
+      for (const [k, v] of Object.entries(row)) {
+        out[k] =
+          typeof v === "number" || typeof v === "string"
+            ? v
+            : v === null || v === undefined
+              ? null
+              : String(v);
+      }
+      return out;
+    });
+  // The answer table is always the query's own result. The charts draw `chart_data` when the server reshaped it.
+  const answerRows = toCells(disagreed ? [] : data?.rows ?? []);
+  const reshaped = !disagreed && payload.chart_data && payload.chart_data.rows.length > 0 ? payload.chart_data : null;
+  const chartData = reshaped ? toCells(reshaped.rows) : answerRows;
+  const chartColumns = reshaped ? reshaped.columns.map((c) => c.key) : null;
 
   const tableColumns = disagreed
     ? []
     : (data?.columns.map((c) => c.key) ??
       (answer?.value !== undefined && answer.value !== null ? ["Answer"] : []));
-  const tableRows: Record<string, string | number>[] = chartData.map((row) => {
+  const tableRows: Record<string, string | number>[] = answerRows.map((row) => {
     const out: Record<string, string | number> = {};
     for (const [key, value] of Object.entries(row)) out[key] = value ?? "";
     return out;
@@ -244,13 +263,13 @@ export function mapAgentResultToAnalysis(
         : []
   ).filter(Boolean) as NonNullable<FinalResultPayload["presentation"]>[];
 
-  // A chart that only repeats the table (one point, every value the same, a one-slice pie) is not shown at all.
-  const chartViews: ChartViewSpec[] = usefulCharts(
-    chartData,
-    rawPresentations
-      .map((p) => buildChartView(p, tableColumns, chartData))
-      .filter((v): v is ChartViewSpec => v !== null),
-  );
+  // Every chart the server sends is shown, including those of a small result (the server fills every table answer to
+  // four different charts). lib/chartUsefulness.ts is no longer applied here.
+  const chartViews: ChartViewSpec[] = rawPresentations
+    .map((p) => buildChartView(p, chartColumns ?? tableColumns, chartData, rawPresentations.length === 1 && !payload.chart_requested))
+    .filter((v): v is ChartViewSpec => v !== null)
+    // One chart of each type: the buttons are named by type, so a second bar chart would repeat the first.
+    .filter((view, i, all) => all.findIndex((other) => other.chartKind === view.chartKind) === i);
 
   const primary = chartViews[0];
   const xKey = primary?.chartXKey ?? presentation?.x_axis ?? tableColumns[0] ?? "x";
@@ -265,7 +284,7 @@ export function mapAgentResultToAnalysis(
     payload.status === "error"
       ? payload.error ?? "Query failed"
       : payload.status === "clarification_required"
-        ? payload.clarification_question ?? "Clarification required"
+        ? "I need a little more detail"
         : primary?.chartTitle ?? presentation?.title ?? answer?.title ?? "Query result";
 
   const interpretation = disagreed
@@ -325,6 +344,7 @@ export function mapAgentResultToAnalysis(
     question,
     headline,
     interpretation,
+    clarification: payload.status === "clarification_required" ? true : undefined,
     assumptions: assumptions.length ? assumptions : undefined,
     howComputed: disagreed || payload.status !== "success" ? undefined : mapHowComputed(meta?.how_computed),
     reused: disagreed || payload.status !== "success" ? undefined : mapReused(meta?.reused),

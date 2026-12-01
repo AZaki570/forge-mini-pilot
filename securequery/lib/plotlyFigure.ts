@@ -1,3 +1,5 @@
+import { isFrequencyTable, markColor, quartileMarks, shareText, sortedBins } from "./histogram";
+import { isAdditiveMeasure } from "./chartRecommendations";
 import type { Data, Layout } from "plotly.js";
 import type { AnalysisResult, ChartKind } from "./types";
 
@@ -234,14 +236,22 @@ export function buildPlotlyFigure(
   if (chartKind === "KAPLAN_MEIER") return buildKaplanMeierFigure(result);
   if (chartKind === "FOREST") return buildForestFigure(result);
 
-  const { chartData, chartXKey, chartYKey } = result;
-  const chartSeriesKey = resolveSeriesKey(result);
+  const { chartXKey, chartYKey } = result;
+  // A histogram is a frequency table drawn as touching bars along the number line, with Q1, median and Q3 marked.
+  const histogram =
+    chartKind === "HISTOGRAM" && !result.chartSeriesKey && isFrequencyTable(result.chartData, chartXKey, chartYKey);
+  const chartData = histogram ? sortedBins(result.chartData, chartXKey) : result.chartData;
+  const marks = histogram ? quartileMarks(chartData, chartXKey, chartYKey) : [];
+  // A heatmap needs its series even when every x value occurs once (it is then a sparse grid, not a bar).
+  const chartSeriesKey = chartKind === "HEATMAP" || chartKind === "SANKEY" ? result.chartSeriesKey : resolveSeriesKey(result);
   const effectiveChart =
     (chartKind === "PIE" || chartKind === "DONUT") && chartSeriesKey
       ? "BAR"
-      : chartKind === "HEATMAP" && !chartSeriesKey
+      : (chartKind === "HEATMAP" || chartKind === "SANKEY") && !chartSeriesKey
         ? "BAR"
-        : chartKind;
+        : chartKind === "HISTOGRAM"
+          ? "BAR"
+          : chartKind;
   const xValues = [...new Set(chartData.map((row) => row[chartXKey]))];
   const groups = chartSeriesKey
     ? [...new Set(chartData.map((row) => String(row[chartSeriesKey] ?? "Unspecified")))]
@@ -258,7 +268,35 @@ export function buildPlotlyFigure(
     effectiveChart === "STACKED_BAR";
   const isArea = effectiveChart === "AREA";
 
-  if (effectiveChart === "HEATMAP" && chartSeriesKey) {
+  if (effectiveChart === "SANKEY" && chartSeriesKey) {
+    // Source and target values are separate nodes, so a value on both sides never forms a loop.
+    const flows = chartData
+      .map((row) => ({
+        s: String(row[chartXKey] ?? "Unspecified"),
+        t: String(row[chartSeriesKey] ?? "Unspecified"),
+        v: numericValue(row[chartYKey]) ?? 0,
+      }))
+      .filter((flow) => flow.v > 0);
+    const sources = [...new Set(flows.map((flow) => flow.s))];
+    const targets = [...new Set(flows.map((flow) => flow.t))];
+    data.push({
+      type: "sankey",
+      orientation: "h",
+      node: {
+        label: [...sources, ...targets],
+        color: [...sources, ...targets].map((_, i) => COLORS[i % COLORS.length]),
+        pad: 14,
+        thickness: 14,
+        line: { color: "#fff", width: 1 },
+      },
+      link: {
+        source: flows.map((flow) => sources.indexOf(flow.s)),
+        target: flows.map((flow) => sources.length + targets.indexOf(flow.t)),
+        value: flows.map((flow) => flow.v),
+        color: "rgba(78,42,132,0.18)",
+      },
+    } as unknown as Data);
+  } else if (effectiveChart === "HEATMAP" && chartSeriesKey) {
     const z = groups.map((group) => {
       const groupRows = chartData.filter(
         (row) => String(row[chartSeriesKey] ?? "Unspecified") === group,
@@ -350,14 +388,18 @@ export function buildPlotlyFigure(
         });
         return;
       }
-      const labelled = groups.length === 1 && xValues.length <= 12;
+      const labelled = groups.length === 1 && xValues.length <= 12 && !histogram;
+      // Counts of one measure are labelled with their share of the total: "420 (60%)".
+      const total = yVals.reduce<number>((sum, v) => sum + (v ?? 0), 0);
+      const shares =
+        groups.length === 1 && isAdditiveMeasure(chartYKey) && total > 0 && yVals.every((v) => (v ?? 0) >= 0);
       data.push({
         type: "bar",
         name: traceName,
         x: xValues,
         y: yVals,
         marker: { color, cornerradius: 6 },
-        text: labelled ? yVals.map((v) => (v === null ? "" : String(+v.toFixed(2)))) : undefined,
+        text: labelled ? yVals.map((v) => (shares ? shareText(v, total) : v === null ? "" : String(+v.toFixed(2)))) : undefined,
         textposition: labelled ? "outside" : undefined,
         cliponaxis: false,
       });
@@ -375,12 +417,22 @@ export function buildPlotlyFigure(
     margin: { l: 16, r: 24, t: title ? 56 : 28, b: 16, pad: 4 },
     showlegend:
       effectiveChart !== "HEATMAP" &&
+      effectiveChart !== "SANKEY" &&
       (groups.length > 1 || effectiveChart === "PIE" || effectiveChart === "DONUT"),
     legend: { orientation: "h", y: -0.34, x: 0.5, xanchor: "center", yanchor: "top" },
     hoverlabel: { bgcolor: "#ffffff", bordercolor: "#e6e4eb", font: { color: CHART_INK, size: 12 } },
     hovermode: effectiveChart === "SCATTER" ? "closest" : "x unified",
     barmode: isStacked ? "stack" : "group",
-    bargap: 0.35,
+    bargap: histogram ? 0 : 0.35,
+    // Q1, median and Q3 sit on the bar that holds them (a category axis counts its bars from 0)
+    shapes: marks.map((m) => ({
+      type: "line" as const, xref: "x" as const, yref: "paper" as const, x0: m.index, x1: m.index, y0: 0, y1: 1,
+      line: { color: markColor(m.name), width: 2, dash: "dash" as const },
+    })),
+    annotations: marks.map((m) => ({
+      x: m.index, xref: "x" as const, y: 1, yref: "paper" as const, text: `${m.name}: ${m.at}`,
+      showarrow: false, yanchor: "bottom" as const, font: { size: 11, color: CHART_INK },
+    })),
     xaxis: {
       title: { text: isHorizontal ? yName : xName, standoff: 12 },
       type:

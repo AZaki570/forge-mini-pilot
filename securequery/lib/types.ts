@@ -19,6 +19,8 @@ export type ChartKind =
   | "STACKED_BAR"
   | "HORIZONTAL_BAR"
   | "HEATMAP"
+  | "SANKEY"
+  | "HISTOGRAM"
   | "KAPLAN_MEIER"
   | "FOREST";
 export type ChartEngine = "echarts" | "plotly";
@@ -143,6 +145,8 @@ export interface AnalysisResult {
   question: string;
   headline: string;
   interpretation: string;
+  /** The agent needs a detail from the user: the interpretation holds the question(s) as Markdown. */
+  clarification?: boolean;
   /** What the agent assumed, kept apart from the summary so the reply can fold it away. */
   assumptions?: string[];
   kpis: [KpiCell, KpiCell, KpiCell, KpiCell];

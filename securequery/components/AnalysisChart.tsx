@@ -43,10 +43,13 @@ export function AnalysisChart({
   result,
   chartKind,
   engine,
+  exportHandle,
 }: {
   result: AnalysisResult;
   chartKind: ChartKind;
   engine: ChartEngine;
+  /** When given, the page offers the PNG export itself (a button in its toolbar) and the one on the chart is not drawn. */
+  exportHandle?: { current: (() => Promise<boolean>) | null };
 }) {
   const echarts = useRef<EChartsInstance | null>(null);
   const plot = useRef<(() => Promise<string>) | null>(null);
@@ -65,7 +68,7 @@ export function AnalysisChart({
 
   if (result.chartData.length === 0) return null;
 
-  const exportPng = async () => {
+  const exportPng = async (): Promise<boolean> => {
     setExporting(true);
     setFailed(false);
     try {
@@ -75,14 +78,20 @@ export function AnalysisChart({
       } else if (engine === "echarts" && echarts.current) {
         url = echarts.current.getDataURL({ type: "png", pixelRatio: 2, backgroundColor: "#ffffff" });
       }
-      if (url) downloadDataUrl(exportName(result, chartKind, engine), url);
-      else setFailed(true);
+      if (url) {
+        downloadDataUrl(exportName(result, chartKind, engine), url);
+        return true;
+      }
+      setFailed(true);
+      return false;
     } catch {
       setFailed(true);
+      return false;
     } finally {
       setExporting(false);
     }
   };
+  if (exportHandle) exportHandle.current = exportPng;
 
   return (
     <div ref={box} className="group relative h-full w-full">
@@ -111,6 +120,7 @@ export function AnalysisChart({
           />
         )}
       </div>
+      {!exportHandle && (
       <button
         type="button"
         onClick={exportPng}
@@ -121,6 +131,7 @@ export function AnalysisChart({
         <Download className="h-3 w-3" aria-hidden />
         {failed ? "Failed" : exporting ? "Exporting…" : "PNG"}
       </button>
+      )}
     </div>
   );
 }

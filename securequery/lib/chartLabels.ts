@@ -10,6 +10,8 @@ export const CHART_LABELS: Record<ChartKind, string> = {
   STACKED_BAR: "Stacked bar",
   HORIZONTAL_BAR: "Horizontal",
   HEATMAP: "Heatmap",
+  SANKEY: "Sankey",
+  HISTOGRAM: "Histogram",
   KAPLAN_MEIER: "Kaplan–Meier",
   FOREST: "Forest plot",
 };

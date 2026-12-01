@@ -64,6 +64,11 @@ select {
   outline-offset: 2px;
 }
 
+/* A field whose container already draws the focus ring (the question box) must not get a second, nested one. */
+[data-bare-focus]:focus-visible {
+  outline: none;
+}
+
 button,
 a,
 select,

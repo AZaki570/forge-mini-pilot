@@ -38,7 +38,7 @@ type RatingState = "idle" | "sending" | "up" | "down" | "failed";
 const RATING_MESSAGE: Record<RatingState, string> = {
   idle: "Was this answer right?",
   sending: "Saving…",
-  up: "Thanks. Saved as an example for similar questions.",
+  up: "Thanks. Saved, and reused the next time this question is asked.",
   down: "Thanks. Sent to the data team.",
   failed: "Couldn't save. Try again.",
 };

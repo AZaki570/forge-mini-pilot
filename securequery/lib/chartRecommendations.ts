@@ -1,3 +1,4 @@
+import { isFrequencyTable } from "./histogram";
 import type { ChartKind } from "./types";
 
 function numVal(value: string | number | null | undefined): number | null {
@@ -17,12 +18,17 @@ const ALL_KINDS: ChartKind[] = [
   "STACKED_BAR",
   "HORIZONTAL_BAR",
   "HEATMAP",
+  "SANKEY",
+  "HISTOGRAM",
   "KAPLAN_MEIER",
   "FOREST",
 ];
 
 const DATE_LIKE = /^\d{4}-\d{2}(-\d{2})?([T ]|$)|^\d{1,2}\/\d{1,2}\/\d{4}$/;
 const TIME_NAME = /(^|_|\b)(date|day|week|month|quarter|year|hour|time|period|admit|admission)s?($|_|\b)/i;
+/** Whether a column name reads as a count or total (something that adds up), not a rate or an average. */
+export const isAdditiveMeasure = (key: string) => ADDITIVE_NAME.test(key) && !RATE_NAME.test(key);
+
 const ADDITIVE_NAME = /(count|^n$|_n$|^n_|num|number|total|patients|records|rows|sum|events|cases|admissions)/i;
 const RATE_NAME = /(avg|average|mean|median|rate|pct|percent|proportion|ratio|score|risk|sd|std|odds|hazard)/i;
 
@@ -63,6 +69,8 @@ export function pickRecommendedCharts(input: {
   const rateLike = RATE_NAME.test(chartYKey);
   const partToWhole =
     !hasSeries && !temporal && nCat >= 2 && nCat <= 6 && nonNegative && (sumsToWhole || (additive && nCat <= 5));
+  // five or more bins along a number line, each with a count: a distribution, not a ranking
+  const frequency = !hasSeries && additive && isFrequencyTable(chartData as never, chartXKey, chartYKey);
   const dense = hasSeries && series ? nCat * series.size >= 12 : false;
 
   const score = (k: ChartKind): number => {
@@ -93,6 +101,10 @@ export function pickRecommendedCharts(input: {
         return nCat > 5 ? 84 : 55;
       case "HEATMAP":
         return hasSeries && nCat >= 2 && !temporal ? (dense ? 97 : 62) : 0;
+      case "HISTOGRAM":
+        return frequency ? 98 : 0;
+      case "SANKEY":
+        return hasSeries && additive && !temporal ? 96 : 0;
       case "DONUT":
         return partToWhole ? 99 : !hasSeries && nCat >= 2 && nCat <= 8 ? 40 : 5;
       case "PIE":
@@ -105,7 +117,9 @@ export function pickRecommendedCharts(input: {
   const eligible = (k: ChartKind) => {
     if ((k === "PIE" || k === "DONUT") && (hasSeries || nCat > 8 || nCat < 2)) return false;
     if (k === "SCATTER" && !numericX) return false;
-    if (k === "HEATMAP" && (!hasSeries || nCat < 2)) return false;
+    if ((k === "HEATMAP" || k === "SANKEY") && (!hasSeries || nCat < 2)) return false;
+    if (k === "SANKEY" && !additive) return false;
+    if (k === "HISTOGRAM" && !frequency) return false;
     if (k === "KAPLAN_MEIER" || k === "FOREST") return false;
     return true;
   };
