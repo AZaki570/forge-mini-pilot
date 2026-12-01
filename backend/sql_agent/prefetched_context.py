@@ -12,12 +12,12 @@ from forge.notes import dataset_notes
 from core.shared_context import SQL_AGENT_FORMATS, answer_contract, answer_shape, format_conversation, grain_note, resolve_names
 
 try:
-    from core import dataset_roles
+    from core import column_profile, dataset_roles
     from core import patient_summary
     from question import recipes
 except ImportError:  # pragma: no cover - run without backend/ on the path
     from backend.question import recipes
-    from backend.core import dataset_roles, patient_summary
+    from backend.core import column_profile, dataset_roles, patient_summary
 
 from . import examples
 from .text import STOP_WORDS, _tokens  # noqa: F401  (re-exported for callers and tests)
@@ -167,6 +167,14 @@ def build_prefetched_context(question: str) -> str:
         "table_name": full_dictionary["table_name"],
         "columns": relevant_entries,
     }
+    profiles = column_profile.profile_columns(read_data(), relevant) if relevant else {}
+    if profiles:
+        payload["column_profile"] = {
+            "columns": profiles,
+            "use": "Which codes a column holds, nothing more. What a code MEANS (which value is male or female, which "
+                   "value is the outcome) is only in the data_dictionary entry: read it first and never guess a coding "
+                   "from these numbers.",
+        }
     # Questions and SQL a clinician marked helpful after both checks agreed. The independent
     # checker never sees these, so it stays independent.
     found = examples.relevant(examples.EXAMPLES_PATH, question, examples.schema_key(read_data().columns))

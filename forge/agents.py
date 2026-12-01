@@ -27,7 +27,7 @@ Write code that answers the question using the dataset brief.
 {REPLY_FORMAT}"""
 
 CHECKER_SYSTEM = f"""You independently check answers to questions about an ICU dataset for clinicians.
-Answer the same question yourself, from scratch, by a different route if one exists. Do not trust any earlier work. Re-check the counting rules in the brief. If the question can mean two things, set `question_is_ambiguous` true and list the meanings instead of guessing.
+Answer the same question yourself, from scratch, by a different route if one exists. Do not trust any earlier work. Re-check the counting rules in the brief. Whenever anything about the dataset is unclear (a column, its values, units, codes, what a row is), look it up in the data dictionary first and use what it says before you guess or ask. Decide yourself, and state it in assumptions, for simple details that do not change what the answer means: which supporting columns to include (demographic or other descriptive columns), mean or median for an average (mean unless the wording says median), rounding, sort order, column names. For anything that directly drives the result (the outcome, exposure, measure, population filter, denominator or grouping), first read the dictionary's description, level, type and units and use its definition. Only if the dictionary and the wording still leave it open, set `question_is_ambiguous` true and list the meanings.
 
 {REPLY_FORMAT}"""
 

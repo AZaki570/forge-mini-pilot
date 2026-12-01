@@ -16,7 +16,7 @@ from core import call_budget
 from forge.agents import shaped
 from forge.brief import build_brief, dataset_facts
 from forge.contracts import Agent, Attempt, Table
-from forge.pipeline import CLARIFY_MESSAGE, _attempt as checker_attempt
+from forge.pipeline import _attempt as checker_attempt
 from forge.prep import parse_dictionary
 from forge.referee import referee
 from forge.sandbox import Sandbox
@@ -185,6 +185,35 @@ def _stop_on_repeats() -> bool:
     return os.getenv("SECUREQUERY_CROSS_CHECK_STOP_REPEATS", "on").strip().lower() not in {"off", "0", "false", "no"}
 
 
+def _shared_groups_answer(final, writer, checker_side, facts, sql_checker, rounds_run):
+    """The writer's answer cut down to the groups both methods produced, when those agree; None otherwise."""
+    from forge.tables import agreed_on_shared_groups
+
+    if final.status != "success" or final.data is None or not (writer.run.ok and checker_side.run.ok):
+        return None
+    try:
+        if sql_checker:
+            matched = match_to_checker(writer, checker_side)
+            found = agreed_on_shared_groups(matched, drop_unmatched_count(matched, checker_side), facts)
+        else:
+            found = agreed_on_shared_groups(writer, checker_side, facts)
+    except Exception:  # noqa: BLE001 - a partial answer is a bonus; the normal outcome follows
+        return None
+    if found is None:
+        return None
+    kept, only_writer, only_checker = found
+    final.data.rows = [final.data.rows[index] for index in kept]
+    final.data.row_count = len(final.data.rows)
+    left_out = only_writer + only_checker
+    note = (f"The two methods agreed on {len(kept)} {'group' if len(kept) == 1 else 'groups'} but not on which groups "
+            f"exist ({left_out} only one method produced), so only the groups both produced are shown.")
+    if final.metadata is not None:
+        final.metadata.assumptions = [note, *final.metadata.assumptions]
+        if final.metadata.how_computed is not None:
+            final.metadata.how_computed.assumptions = [note, *final.metadata.how_computed.assumptions]
+    return _mark(final, CrossCheck(status="agreed", rounds=rounds_run, reason=note))
+
+
 def _out_of_budget(question: str, rounds: int, task_type: str | None) -> FinalResult:
     """The question used up its model-call budget: no checked answer, and no further rounds."""
     result = build_error_final_result(question=question, error=call_budget.BUDGET_MESSAGE, task_type=task_type or "both")
@@ -315,9 +344,8 @@ def cross_check(
         if verdict.status == "pass":
             return _mark(final, CrossCheck(status="agreed", rounds=round_number))
         if verdict.status == "unclear":
-            lines = "\n".join(f"- {meaning}" for meaning in verdict.interpretations)
             clarify = build_clarification_final_result(
-                question=question, clarification_question=f"{CLARIFY_MESSAGE}\n{lines}",
+                question=question, clarification_question=verdict.interpretations,
                 generation={}, task_type=final.task_type or "sql_only")
             return _mark(clarify, CrossCheck(status="not_checked", rounds=round_number,
                                              interpretations=verdict.interpretations))
@@ -341,6 +369,13 @@ def cross_check(
             logger.info("CROSS CHECK | round %s failed the same way as the one before (%s); stopping", round_number, verdict.category)
             break
         last_signature = signature
+
+    # The methods disagree only about which groups exist: the groups both produced agree in every value, so those rows are
+    # verified and shown; the rest are said to be left out.
+    if verdict.category == "groups":
+        shared = _shared_groups_answer(final, writer, checker_side, facts, sql_checker, rounds_run)
+        if shared is not None:
+            return shared
 
     # No more rounds and the two methods still disagree: the answer is withheld. With SECUREQUERY_DEBUG on the
     # clinician sees what happened; otherwise only a short, generic message (no SQL, no method details).

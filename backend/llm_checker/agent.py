@@ -36,6 +36,7 @@ try:
     from core.shared_context import CHECKER_COUNTING_RULES as _SHARED_COUNTING_RULES, CHECKER_ROW_GRAIN as ROW_GRAIN, CHECKER_FORMATS, answer_shape, format_conversation
     from question.understanding import understand_question
     from core import call_budget
+    from core import column_profile as _column_profile
     from core import dataset_roles as _dataset_roles
     from core import patient_summary as _patient_summary
     from question import recipes
@@ -46,6 +47,7 @@ except ImportError:  # pragma: no cover - only when run as `backend.llm_checker`
     from backend.core.shared_context import CHECKER_COUNTING_RULES as _SHARED_COUNTING_RULES, CHECKER_ROW_GRAIN as ROW_GRAIN, CHECKER_FORMATS, answer_shape, format_conversation
     from backend.question.understanding import understand_question
     from backend.core import call_budget
+    from backend.core import column_profile as _column_profile
     from backend.core import dataset_roles as _dataset_roles
     from backend.core import patient_summary as _patient_summary
     from backend.question import recipes
@@ -151,6 +153,73 @@ Return one JSON object: analysis, status (candidate, clarification_required or c
 assumptions, clarification_question, key_columns, n_column.
 - analysis comes BEFORE the SQL: ONE sentence of at most 30 words naming grain, numerator, denominator and exact
   category labels. Nothing more; assumptions go in the array, one short phrase each (use [] for none).
+- MANDATORY: never make up a column name. Every column in your SQL must be spelled exactly as it appears in
+  dataset_context, and you must use the dataset's own columns (matched to the question through the dictionary's
+  descriptions) rather than inventing a name for a concept. If no listed column holds what the question needs, return
+  cannot_answer or clarification_required instead of guessing a name.
+- SQL you may write: ONE read-only DuckDB SELECT (WITH steps allowed) that reads from the real table named in
+  dataset_context (and patient_summary only when it is listed). Every number must come from that table: a query with no
+  FROM on it, a made-up table or literal numbers standing in for data is rejected. Allowed and preferred: COUNT,
+  COUNT(DISTINCT ...), SUM, AVG, MEDIAN, QUANTILE_CONT, MIN, MAX, STDDEV, ROUND, COALESCE, NULLIF, CASE WHEN, CAST,
+  GREATEST/LEAST, BOOL_OR, ARG_MIN/ARG_MAX, window functions (ROW_NUMBER, RANK, LAG, LEAD, aggregates with OVER),
+  FILTER (WHERE ...). Prefer MEDIAN(x) for a median, SUM(CASE WHEN ...) or COUNT(*) FILTER (WHERE ...) for a conditional
+  count, 100.0 * n / NULLIF(d, 0) for a percentage, ROUND(x, 1) for a shown average. Not allowed (rejected): INSERT,
+  UPDATE, DELETE, CREATE, DROP, ALTER, COPY, ATTACH, INSTALL, LOAD, more than one statement, UNION/INTERSECT/EXCEPT,
+  table functions and file or web readers (READ_CSV, READ_PARQUET, GLOB, HTTP_*), more than 8 joins.
+- STRICT SCOPE: answer exactly what the question asks, nothing more. Return only the requested measures and
+  groupings, and only the groups and categories the question names or implies. Do not add extra columns, extra
+  measures, extra groups, extra filters, subgroup breakdowns or an "overall" row the question did not ask for, and do
+  not drop anything it did ask for. A per-group count is allowed only as the count that a rate or average is based on.
+  When the question is silent on a detail, take the plainest reading and state it in assumptions rather than adding a
+  column or row to cover both readings.
+- THE GRAIN: each row is ONE ICU DAY of one patient, never a new patient. A patient has one row for every day in the
+  ICU, so the same patient id repeats on many rows. USE DISTINCT (or first reduce to one row per patient or stay)
+  when the answer counts or averages PEOPLE or STAYS: COUNT(DISTINCT <patient id column>), a percentage of patients,
+  or the average of a patient attribute such as age, sex or the outcome, taken once per patient. DO NOT use DISTINCT
+  when you count or add up DAYS (COUNT(*), days on a treatment, a sum of a daily flag, patient-days) or average a daily
+  measurement (a lab or vital sign per day): DISTINCT there would collapse repeated values and drop real days. Never
+  AVG(DISTINCT x) or SUM(DISTINCT x). Before writing the query, decide whether the question counts people, stays or days.
+- MANDATORY: when you are unsure what a value in a column stands for (which code is male or female, which value is
+  the outcome, what 0 and 1 or a category code mean), the dictionary entry for that column (units_or_values,
+  description, type) is the only authority: read it before writing any filter or comparison on that column.
+  column_profile lists how many distinct values a column has and which codes occur; it never says what a code means.
+  Never infer a coding from the numbers or from which code is more common. If the dictionary does not map the codes,
+  the rule for 0/1 columns applies; for any other column read a text label as written and say so in assumptions.
+  What a code stands for is never a question for the user. A question can need SQL for one part (the condition or
+  the numbers) and no SQL for another ("if this is true, then explain or do that"): write the SQL for the data part,
+  say in assumptions that the rest needs no query, and never return clarification_required only because part of the
+  question needs no SQL.
+- Whenever anything about the dataset is unclear (a column, its values, units, codes, what a row is), look it up in
+  the data dictionary first and use what it says before you guess or ask.
+- Choosing the dataset fields is YOUR job, never the user's. Never ask the user which column, field, variable or code
+  to use. Work it out from dataset_context and the dictionary (names, descriptions, levels, types, units and the
+  codes in column_profile): pick the column whose meaning matches the question and state the choice in assumptions.
+  If several columns fit, take the closest match to the question's wording, preferring the patient-level or
+  stay-level column the dictionary describes. Ask only about what the user MEANS (a clinical threshold, a time
+  window, which of two different populations or measures they want), and only when wording and dictionary cannot
+  settle it.
+- Decide yourself, and state it in assumptions, for simple details that do not change what the answer means: which
+  supporting columns to include (demographic or other descriptive columns), mean or median for an average (mean
+  unless the wording says median), rounding, sort order, column names. For anything that directly drives the result
+  (the outcome, exposure, measure, population filter, denominator or grouping), first read the dictionary's
+  description, level, type and units and use its definition.
+- For a 0/1 column, the dictionary's definition says which value means what; if it does not, read 0 as false (no,
+  absent) and 1 as true (yes, present), and say so in assumptions.
+- Before you write any SQL, be confident you can answer correctly. First settle: the population, each measure, the
+  grouping, any window or threshold and the output form; for every concept and named category in the question, the
+  dictionary entry that defines it and the columns or flags that make it up (a category the dictionary does not define
+  is your choice from its closest meaning, stated in assumptions); what is counted (people, stays or days) and so
+  where DISTINCT or one row per patient is needed; that every column you plan to use exists, spelled exactly; and that
+  every category the question asks to show gets its own row, even with a zero count; and exactly which columns the
+  answer shows. Only then write the SQL. If what
+  the user MEANS (not which field) is still open, return clarification_required with that one question.
+- The table you return: name every output column in full, in plain words, as a descriptive snake_case alias
+- A histogram or distribution request ("age distribution with 10-year bins") is a data question: one row per bin in order, the bin as a readable label such as `20-29` (built from `FLOOR(<column> / <width>) * <width>`, using the width the user gave) and the number of PEOPLE or STAYS in it as a count, taken once per patient when the column is a patient attribute. Never answer it without SQL.
+  (patients_ventilated, in_hospital_mortality_percent, diagnosis_category), never n, x, cnt, col1, value or a bare
+  count, with the unit in the name when it is not obvious. Show exactly the columns that answer the question (the
+  grouping, each requested measure, its patient or day count where a rate or average needs one) and no identifier
+  columns. A text column holds readable values, not codes: translate coded columns (0/1 flags, numeric category codes)
+  with a CASE using the dictionary's labels, so the table reads Female and Died, not 0 and 1. Numeric measures stay numbers.
 - A candidate has nonempty sql, grain and unit (descriptive: patients, days, percent, value, text). Clarification
   needs a specific clarification_question (otherwise null). Use cannot_answer ONLY when a needed column is absent from
   dataset_context; a many-part question (cohort filter, daily event, several outcomes) is still answerable.
@@ -286,6 +355,10 @@ def checker_context(question: str | None = None) -> dict[str, Any]:
     context: dict[str, Any] = {"table": TABLE_NAME, "row_grain": _row_grain(), "dictionary": out}
     if roles:
         context["roles"] = roles
+    if focus:  # which codes the question's columns hold; what a code means is only in the dictionary
+        profiles = _column_profile.profile_columns(read_data(), sorted(focus & set(types)))
+        if profiles:
+            context["column_profile"] = profiles
     context["column_notes"] = notes
     return context
 
@@ -3075,6 +3148,17 @@ def apply_repeated_attributes(question: str, sql: str) -> tuple[str, bool]:
 
 
 
+def _distinct_identifier_count(sql: str) -> tuple[str, bool]:
+    """COUNT(<id>) becomes COUNT(DISTINCT <id>): a row is an ICU day, so counting an identifier any other way counts days.
+    Done here, before the guards, so the checker is not sent back to rewrite what code can fix."""
+    try:
+        from sql_agent.validator.repair import fix_distinct_identifier_count
+    except ImportError:  # pragma: no cover - see the import note at the top of this file
+        from backend.sql_agent.validator.repair import fix_distinct_identifier_count
+    fixed = fix_distinct_identifier_count(sql)
+    return fixed, fixed != sql
+
+
 # --- The rewrite chain ----------------------------------------------------------------------------------------------
 
 def apply_query_rewrites(question: str, sql: str) -> tuple[str, list[str]]:
@@ -3084,6 +3168,7 @@ def apply_query_rewrites(question: str, sql: str) -> tuple[str, list[str]]:
     # fatal: it is a repair, and the guards in analytical_problem still judge whatever SQL results.
     for name, rewrite in (
         ("group_ordinals", lambda q, s: drop_aggregate_group_ordinals(s)),
+        ("distinct_identifier_count", lambda q, s: _distinct_identifier_count(s)),
         ("single_figure", apply_single_figure_fix),
         ("repeated_attributes", apply_repeated_attributes),
         ("nested_aggregates", lambda q, s: hoist_nested_aggregates(s)),

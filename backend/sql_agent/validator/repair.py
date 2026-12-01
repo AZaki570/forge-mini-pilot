@@ -55,6 +55,7 @@ from .repair_parts.aggregates import (
     fix_summary_aggregate_columns,
     fix_aggregate_where,
 )
+from .repair_parts.identifier_count import fix_distinct_identifier_count
 from .repair_parts.grouping import _ordinal_group, fix_group_ordinals, out_of_range_group_hint, fix_extra_group_keys
 from .repair_parts.day_grain import _per_patient_aggregate, _split_columns, day_columns_splitting_patients, fix_split_by_day_column
 from .repair_parts.flags import (

@@ -13,7 +13,14 @@ except ImportError:  # pragma: no cover
 _TAIL_RULES = """- Per-group count (n_column) in a table of means, medians or percents: the number of units (patients, ICU stays or days, matching the answer's unit) in that group that have a recorded value for the measure.
 - Age or value bands are labelled low-high, for example 18-29 and 30-49, and 65+ for an open-ended top band.
 - "Which group has the most / least ...": answer with the group's label as a single value (unit "text").
-- If the question can mean two different things, set question_is_ambiguous true and list the meanings instead of guessing.
+- Whenever anything about the dataset is unclear (a column, its values, units, codes, what a row is), look it up in the data dictionary first and use what it says before you guess or ask.
+- MANDATORY: never make up a column name. Use only the dataset's own columns, spelled exactly as listed, matched to the question through the dictionary; if none holds what the question needs, say so instead of inventing one.
+- STRICT SCOPE: answer exactly what the question asks, nothing more: only the requested measures, groupings, groups and categories; no extra columns, groups, filters or overall rows, and nothing the question asked for left out. When the question is silent on a detail, take the plainest reading and state it.
+- THE GRAIN: each row is one ICU day of one patient, never a new patient; a patient has one row per ICU day. Take one row per patient (or stay) when counting or averaging people or stays; do not de-duplicate when counting days or averaging a daily measurement.
+- Choosing the dataset fields is your job, never the user's: work out which column holds a concept from the data dictionary and the schema, and never mark the question ambiguous just because you are unsure which column to use. Mark it ambiguous only when the user's own meaning (a threshold, a window, which population) is open.
+- Decide yourself, and state it in the answer's assumptions, for simple details that do not change what the answer means: which supporting columns to include (demographic or other descriptive columns), mean or median for an average (mean unless the wording says median), rounding, sort order, column names. For anything that directly drives the result (the outcome, exposure, measure, population filter, denominator or grouping), first read the dictionary's description, level, type and units and use its definition. Only if the dictionary and the wording still leave it open, set question_is_ambiguous true and list the meanings.
+- For a 0/1 column, the data dictionary says which value means what; if it does not, 0 is false (no, absent) and 1 is true (yes, present).
+- For a 0/1 column, the data dictionary says which value means what; if it does not, 0 is false (no, absent) and 1 is true (yes, present).
 """
 
 # Used when the data has no patient identifier column: the ICU rules above refer to columns it does not have.
@@ -23,7 +30,10 @@ GENERIC_COUNTING_RULES = """COUNTING RULES
 - Per-group count (n_column) in a table of means, medians or percents: the number of rows in that group that have a recorded value for the measure.
 - Age or value bands are labelled low-high, for example 18-29 and 30-49, and 65+ for an open-ended top band.
 - "Which group has the most / least ...": answer with the group's label as a single value (unit "text").
-- If the question can mean two different things, set question_is_ambiguous true and list the meanings instead of guessing.
+- Whenever anything about the dataset is unclear (a column, its values, units, codes, what a row is), look it up in the data dictionary first and use what it says before you guess or ask.
+- Decide yourself, and state it in the answer's assumptions, for simple details that do not change what the answer means: which supporting columns to include (demographic or other descriptive columns), mean or median for an average (mean unless the wording says median), rounding, sort order, column names. For anything that directly drives the result (the outcome, exposure, measure, population filter, denominator or grouping), first read the dictionary's description, level, type and units and use its definition. Only if the dictionary and the wording still leave it open, set question_is_ambiguous true and list the meanings.
+- For a 0/1 column, the data dictionary says which value means what; if it does not, 0 is false (no, absent) and 1 is true (yes, present).
+- For a 0/1 column, the data dictionary says which value means what; if it does not, 0 is false (no, absent) and 1 is true (yes, present).
 """
 
 def counting_rules(entity: str, stay: str | None, day: str | None) -> str:

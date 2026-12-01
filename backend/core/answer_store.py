@@ -23,7 +23,7 @@ logger = logging.getLogger("securequery")
 
 # Bump this whenever a change can alter an answer (new rewrite, guard, form rule, prompt): old stored answers then
 # stop matching. Clearing the store (delete the sqlite file) has the same effect.
-PIPELINE_VERSION = "1"
+PIPELINE_VERSION = "2"  # 2: four charts per table answer, strict scope, dictionary-first rules
 
 # Settings that change what the pipeline answers; they are part of the key.
 _ANSWER_SETTINGS = (
@@ -37,6 +37,12 @@ _ready: set[str] = set()
 
 def enabled() -> bool:
     return os.getenv("SECUREQUERY_ANSWER_STORE", "on").strip().lower() not in {"off", "0", "false", "no"}
+
+
+def auto_save() -> bool:
+    """Off by default: an answer is stored when a clinician confirms it (thumbs-up), not as soon as both checks agree.
+    SECUREQUERY_ANSWER_STORE_AUTO=on stores every agreed answer."""
+    return os.getenv("SECUREQUERY_ANSWER_STORE_AUTO", "off").strip().lower() in {"on", "1", "true", "yes"}
 
 
 def _path() -> str:

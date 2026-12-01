@@ -192,6 +192,8 @@ subquery), never computed over raw rows. AVG(DISTINCT age) is wrong: different p
 CHECKER_COUNTING_RULES = """
 How to count in this ICU patient-day table (when the context's row_grain says so; otherwise follow row_grain and the
 dictionary, treating a row as one record if there is no patient identifier).
+0. If more than one column could fit a term in the question, read the dictionary's description, level, type and units
+   for each candidate and use the one whose meaning matches. Never pick a column from its name alone.
 1. Decide what is counted: patients (people) or patient-days (rows). If unclear, say which you chose in assumptions.
 2. People: build a patient-level relation first, WITH p AS (SELECT DISTINCT <patient id column>, <patient attributes needed>
    FROM patients) SELECT ... FROM p, and compute the average, median, percentage or count on p; count people with

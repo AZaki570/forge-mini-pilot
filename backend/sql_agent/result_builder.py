@@ -3,6 +3,7 @@ charts.
 """
 from __future__ import annotations
 
+import re
 from typing import Any, Literal
 
 from .state import (
@@ -151,6 +152,24 @@ def _assumptions_from_generation(generation: dict[str, Any]) -> list[str]:
     return assumptions
 
 
+def _without_duplicate_rows(execution: dict[str, Any]) -> dict[str, Any]:
+    """Rows that repeat another row in every column are shown once (a join that fans out can return the same row three
+    times). Order is kept, and a table with no repeats is returned as it is."""
+    rows = execution.get("rows")
+    if not isinstance(rows, list) or len(rows) < 2:
+        return execution
+    seen: set[str] = set()
+    unique = []
+    for row in rows:
+        key = repr(sorted(row.items(), key=lambda item: str(item[0]))) if isinstance(row, dict) else repr(row)
+        if key not in seen:
+            seen.add(key)
+            unique.append(row)
+    if len(unique) == len(rows):
+        return execution
+    return {**execution, "rows": unique, "row_count": len(unique)}
+
+
 def build_success_final_result(
     *,
     question: str,
@@ -163,6 +182,7 @@ def build_success_final_result(
     """The FinalResult for a query that ran: answer card, data table, chart suggestions and metadata (SQL, counted_by,
     assumptions).
     """
+    execution = _without_duplicate_rows(execution)
     data = _execution_to_query_data(execution)
     answer, presentations = _build_answer_and_presentations(
         question=question,
@@ -225,10 +245,32 @@ def build_error_final_result(
     )
 
 
+def format_clarification(raw: str | list[str]) -> str:
+    """A clarification as readable Markdown: one question on its own, or a numbered list when it asks several things.
+
+    `raw` may be one string (possibly two questions run together, or already bulleted) or a list of questions. Each
+    question ends at its question mark; a part without one is kept as its own item. Repeats are dropped."""
+    pieces = [raw] if isinstance(raw, str) else list(raw)
+    questions: list[str] = []
+    for piece in pieces:
+        for line in str(piece or "").replace("\r\n", "\n").split("\n"):
+            line = re.sub(r"^\s*(?:[-*\u2022]|\d+[.)])\s+", "", line).strip()
+            for part in re.split(r"(?<=\?)\s+", line):
+                part = part.strip()
+                if part and part not in questions:
+                    questions.append(part)
+    if not questions:
+        return "Could you add a little more detail to your question?"
+    if len(questions) == 1:
+        return questions[0]
+    numbered = "\n".join(f"{number}. {text}" for number, text in enumerate(questions, 1))
+    return f"A few details would help me answer this correctly:\n\n{numbered}\n\nAdd your choices to the question and ask again."
+
+
 def build_clarification_final_result(
     *,
     question: str,
-    clarification_question: str,
+    clarification_question: str | list[str],
     generation: dict[str, Any],
     task_type: str = "both",
 ) -> FinalResult:
@@ -237,7 +279,7 @@ def build_clarification_final_result(
         status="clarification_required",
         question=question,
         task_type=task_type,
-        clarification_question=clarification_question,
+        clarification_question=format_clarification(clarification_question),
         metadata=QueryMetadata(
             sql=generation.get("sql"),
             tables_used=list(generation.get("tables_used") or []),

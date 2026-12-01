@@ -588,7 +588,8 @@ def _general_answer_if_not_a_data_question(request: QueryRequest, mounted: Mount
                                            on_status=None) -> FinalResult | None:
     """A question that is not about the data ("explain that SQL", "what does SOFA mean") is answered by the model from the
     dictionary and the conversation, without SQL, and labelled as not checked. None means: run the normal pipeline."""
-    from question.general_answer import answer_general, classify_with_model, dictionary_text, general_result, route_question
+    from question.general_answer import (answer_general, answer_general_part, classify_with_model, dictionary_text,
+                                         general_result, route_question)
     from core.shared_context import format_conversation
 
     try:
@@ -597,11 +598,18 @@ def _general_answer_if_not_a_data_question(request: QueryRequest, mounted: Mount
         decision = route_question(request.question, bool(history))
         if decision == "ask":
             decision = classify_with_model(request.question, call)
+        if decision == "both":
+            # A data part and a part that needs no data ("if X is true, then explain Y"): the pipeline answers the data
+            # part; the no-data part is written now and added to the verified answer afterwards.
+            part = answer_general_part(request.question, format_conversation(history), dictionary_text(mounted.dictionary), call)
+            if part:
+                call_budget.memo()["general_part"] = part
+            return None
         if decision != "general":
             return None
         if on_status:
             on_status("This is not a data question. Answering it directly, without running SQL…")
-        text = answer_general(request.question, format_conversation(history), dictionary_text(mounted.dictionary), call)
+        text = answer_general(request.question, format_conversation(history), dictionary_text(mounted.dictionary, limit=12_000), call)
         return general_result(request.question, text) if text else None
     except Exception:  # never worth losing a data answer over: the normal pipeline runs instead
         logger.exception("GENERAL ANSWER FAILED | using the data pipeline")
@@ -734,7 +742,18 @@ def _run_sql_agent(request: QueryRequest, mounted: MountedDataset, on_status=Non
     # A request that already set the tag (so the chart stage, which runs after this one, carries the same tag) keeps it.
     tag = parent if (parent and (not _splitting or _relaxing)) else new_request_tag(parent if _splitting else "")
     with use_request_tag(tag), call_budget.question_budget():
-        return _run_sql_agent_inner(request, mounted, on_status, _relaxing, _splitting)
+        result = _run_sql_agent_inner(request, mounted, on_status, _relaxing, _splitting)
+        return result if _splitting else _with_general_part(result, call_budget.memo().get("general_part"))
+
+
+def _with_general_part(result: FinalResult, part: str | None) -> FinalResult:
+    """Adds the no-data part of a mixed question under a verified answer, labelled as not checked against the data."""
+    if not part or result.status != "success" or result.answer is None:
+        return result
+    label = "About the rest of your question (general information, not checked against the data):"
+    summary = f"{result.answer.summary or ''}\n\n{label}\n{part}".strip()
+    result.answer = result.answer.model_copy(update={"summary": summary})
+    return result
 
 
 def _run_sql_agent_inner(request: QueryRequest, mounted: MountedDataset, on_status=None, _relaxing: bool = False,
@@ -872,19 +891,40 @@ def _stored_answer(request: QueryRequest, mounted: MountedDataset) -> FinalResul
     return result
 
 
+# Answers waiting for a clinician's thumbs-up: the whole answer (question, SQL, table, charts) with the dataset it was for.
+# A model answers a little differently every time, so only an answer a person confirmed is kept for reuse.
+MAX_AWAITING_CONFIRMATION = 200
+_awaiting: dict[str, dict[str, Any]] = {}
+
+
 def _remember_answer(request: QueryRequest, mounted: MountedDataset, shown: FinalResult,
                      budget: call_budget.Budget | None) -> None:
-    """Keep an answer both methods agreed on (after the chart stage, so charts are reused too)."""
+    """Hold an answer both methods agreed on (after the chart stage, so the charts are kept too) until it is confirmed
+    with a thumbs-up, which saves it to the store (see `feedback`). SECUREQUERY_ANSWER_STORE_AUTO=on saves it at once."""
     meta = shown.metadata
     if not _storable_request(request) or shown.status != "success" or meta is None or meta.reused is not None:
         return
     if meta.cross_check is None or meta.cross_check.status != "agreed":
         return
     tokens = (budget.tokens["in"] + budget.tokens["out"]) if budget else 0
-    answer_store.store(
-        request.dataset_id, getattr(mounted, "fingerprint", ""), request.question, get_active_model_provider(),
-        shown.model_dump(mode="json"), answer_id=meta.answer_id,
-        calls=(budget.total_calls or None) if budget else None, tokens=tokens or None,
+    entry = {
+        "dataset_id": request.dataset_id, "fingerprint": getattr(mounted, "fingerprint", ""), "question": request.question,
+        "provider": get_active_model_provider(), "result": shown.model_dump(mode="json"),
+        "calls": (budget.total_calls or None) if budget else None, "tokens": tokens or None,
+    }
+    if answer_store.auto_save():
+        _save_answer(meta.answer_id, entry)
+    elif meta.answer_id:
+        with _checked_lock:
+            _awaiting[meta.answer_id] = entry
+            while len(_awaiting) > MAX_AWAITING_CONFIRMATION:
+                _awaiting.pop(next(iter(_awaiting)))
+
+
+def _save_answer(answer_id: str | None, entry: dict[str, Any]) -> bool:
+    return answer_store.store(
+        entry["dataset_id"], entry["fingerprint"], entry["question"], entry["provider"], entry["result"],
+        answer_id=answer_id, calls=entry["calls"], tokens=entry["tokens"],
     )
 
 
@@ -976,12 +1016,18 @@ def feedback(item: Feedback) -> dict[str, bool]:
     """
     if item.rating == "down":
         answer_store.delete_answer(item.answer_id)  # a 'not right' answer must not be served again
+        with _checked_lock:
+            _awaiting.pop(item.answer_id, None)
     with _checked_lock:
         answer = _checked_answers.get(item.answer_id)
     if answer is None:
         raise HTTPException(status_code=422, detail="Only answers both checks agreed on can be rated")
     if item.rating == "up":
-        if not examples.save(examples.EXAMPLES_PATH, answer["question"], answer["sql"], answer["schema"]):
+        with _checked_lock:
+            confirmed = _awaiting.pop(item.answer_id, None)
+        reused = confirmed is not None and _save_answer(item.answer_id, confirmed)  # reused from now on, SQL and charts included
+        example = examples.save(examples.EXAMPLES_PATH, answer["question"], answer["sql"], answer["schema"])
+        if not (reused or example):
             raise HTTPException(status_code=422, detail="This answer can't be saved as an example")
         return {"saved": True}
     reason = "Clinician marked this answer as not right" + (f": {item.note}" if item.note else ".")

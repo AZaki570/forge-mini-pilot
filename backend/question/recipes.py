@@ -38,6 +38,40 @@ def _cue(*patterns: str) -> re.Pattern:
 
 RECIPES: tuple[Recipe, ...] = (
     Recipe(
+        name="histogram_bins",
+        cues=_cue(
+            r"\bhistograms?\b",
+            r"\bdistributions?\b[^.?]{0,60}\bbins?\b",
+            r"\bbins?\b[^.?]{0,40}\b(?:of|as|every|each)\s+\d+",
+            r"\bin (?:bins|bands|groups) of \d+",
+        ),
+        writer_rule=(
+            "A histogram or a distribution in bins of a given width: ONE ROW PER BIN (many rows, never one), each with the "
+            "bin as a label and the count of patients in it. First make one row per patient (a patient attribute such as "
+            "age is taken once per patient with MAX), then bin it with FLOOR(value / width) * width, then COUNT(*) per bin "
+            "and ORDER BY the bin start. Label the bin with its start and end (20-29), never with the count of rows. Use "
+            "the width the person gave; empty bins may be left out."
+        ),
+        writer_sql=(
+            "WITH p AS (SELECT <entity>, MAX(<age>) AS v FROM patients GROUP BY <entity>),\n"
+            "b AS (SELECT FLOOR(v / 10) * 10 AS lo FROM p WHERE v IS NOT NULL)\n"
+            "SELECT CAST(lo AS INTEGER) || '-' || CAST(lo + 9 AS INTEGER) AS age_range, COUNT(*) AS patients\n"
+            "FROM b GROUP BY lo ORDER BY lo"
+        ),
+        checker_rule=(
+            "Histogram in bins of a stated width. Step 1: one row per patient with the value (MAX of the patient's rows). "
+            "Step 2: assign each patient to a bin by integer division (value // width) * width. Step 3: count patients "
+            "per bin and list every occupied bin in order, one row each, with the bin's start and end as the label. The "
+            "answer has one row per bin, so it normally has several rows."
+        ),
+        checker_sql=(
+            "SELECT (v // 10) * 10 AS bin_start, ((v // 10) * 10) || '-' || ((v // 10) * 10 + 9) AS bin_label,\n"
+            "  COUNT(*) AS n_patients\n"
+            "FROM (SELECT <entity>, CAST(MAX(<age>) AS INTEGER) AS v FROM patients GROUP BY <entity>) AS t\n"
+            "WHERE v IS NOT NULL GROUP BY 1, 2 ORDER BY 1"
+        ),
+    ),
+    Recipe(
         name="change_between_days",
         cues=_cue(
             r"between (?:icu )?day \d+ and (?:icu )?day \d+",

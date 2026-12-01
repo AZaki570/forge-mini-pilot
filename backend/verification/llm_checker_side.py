@@ -154,12 +154,17 @@ def make_llm_sql_checker(model_provider: str) -> LlmSqlChecker:
 
 
 def _attempts() -> int:
-    """Tries the SQL checker gets per round: its own grain check can reject a first draft and ask for a rewrite.
-    SECUREQUERY_CHECKER_ATTEMPTS (1 to 3, default 2); each try costs a candidate call and a self-review call."""
+    """Tries the SQL checker gets per round: the same number as the SQL writer (`MAX_GENERATION_ATTEMPTS`), so a query
+    error, a failed check or an unusable reply costs the checker the same retries it costs the writer. Each try can cost
+    a candidate call and a self-review call. SECUREQUERY_CHECKER_ATTEMPTS (1 to 5) overrides it."""
     try:
-        return min(3, max(1, int(os.getenv("SECUREQUERY_CHECKER_ATTEMPTS", "2"))))
+        from sql_agent.config import MAX_GENERATION_ATTEMPTS as same_as_the_writer
+    except ImportError:  # pragma: no cover - run without backend/ on the path
+        from backend.sql_agent.config import MAX_GENERATION_ATTEMPTS as same_as_the_writer
+    try:
+        return min(5, max(1, int(os.getenv("SECUREQUERY_CHECKER_ATTEMPTS", "") or same_as_the_writer)))
     except ValueError:
-        return 2
+        return same_as_the_writer
 
 
 def _counted_by(unit: str | None) -> str:

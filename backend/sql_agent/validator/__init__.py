@@ -44,11 +44,11 @@ def validate_sql(
 
         from .repair import (
             fix_aggregate_where, fix_extra_group_keys, fix_group_ordinals, fix_repeated_attributes,
-            fix_split_by_day_column, fix_summary_aggregate_columns,
+            fix_distinct_identifier_count, fix_split_by_day_column, fix_summary_aggregate_columns,
         )
 
-        sql = fix_extra_group_keys(fix_ungrouped(fix_split_by_day_column(fix_repeated_attributes(
-            fix_window_where(fix_aggregate_where(fix_summary_aggregate_columns(fix_group_ordinals(sql))))))))
+        sql = fix_distinct_identifier_count(fix_extra_group_keys(fix_ungrouped(fix_split_by_day_column(fix_repeated_attributes(
+            fix_window_where(fix_aggregate_where(fix_summary_aggregate_columns(fix_group_ordinals(sql)))))))))
     checks = (
         ("syntax", validate_syntax),
         ("safety", lambda q: validate_safety(q, allow_set_operations=allow_set_operations,

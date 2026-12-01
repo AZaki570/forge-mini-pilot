@@ -118,6 +118,8 @@ def _rows_by_group(attempt: Attempt, keys: list[str], canonical: bool = False) -
         if canonical:
             group = tuple(_canonical_label(part) for part in group)
         if group in grouped:
+            if grouped[group] == row:
+                continue  # the same row twice (a fanned-out join): it counts once
             raise _Problem("groups", f"the {attempt.agent}'s table repeats group {group}")
         grouped[group] = row
     return grouped
@@ -137,7 +139,45 @@ def _group_rows(writer: Attempt, checker: Attempt, w_keys: list[str], c_keys: li
         return w_rows, c_rows
     if len(w_canon) == len(w_rows) and len(c_canon) == len(c_rows) and set(w_canon) == set(c_canon):
         return w_canon, c_canon
-    return w_rows, c_rows
+    return _pair_by_numbers(w_rows, c_rows, w_keys, c_keys) or (w_rows, c_rows)
+
+
+def _numbers(row: dict, keys: list[str]) -> list[float]:
+    """The numeric cells of a row outside its key columns, sorted so column order and column names do not matter."""
+    from forge.referee import _is_number
+
+    return sorted(float(v) for k, v in row.items() if k not in keys and _is_number(v))
+
+
+def _pair_by_numbers(w_rows: dict, c_rows: dict, w_keys: list[str], c_keys: list[str]) -> tuple[dict, dict] | None:
+    """Groups whose labels are worded differently ("Died" and "Deceased") are the same group when their numbers match.
+    Used only as a last resort, and never for labels that carry numbers: every row on both sides must have numbers, and each writer row must agree with exactly
+    one checker row and the other way round, so a real difference in the numbers still fails. Checker rows are
+    relabelled with the writer's group."""
+    from forge.referee import _answers_agree
+
+    if not w_rows or len(w_rows) != len(c_rows):
+        return None
+    # Bands numbered differently ("3-5" and "3-6", "65+" and "70+") are different groups, however alike the numbers.
+    def numbered(groups: set) -> set:
+        return {tuple(re.findall(r"\d+", part)) for g in groups for part in g if re.search(r"\d", part)}
+
+    w_numbered, c_numbered = numbered(set(w_rows) - set(c_rows)), numbered(set(c_rows) - set(w_rows))
+    if w_numbered and c_numbered and w_numbered != c_numbered:
+        return None
+    w_nums = {g: _numbers(r, w_keys) for g, r in w_rows.items()}
+    c_nums = {g: _numbers(r, c_keys) for g, r in c_rows.items()}
+    if any(not n for n in [*w_nums.values(), *c_nums.values()]):
+        return None
+
+    def same(a: list[float], b: list[float]) -> bool:
+        return len(a) == len(b) and all(_answers_agree(x, y, "value") for x, y in zip(a, b))
+
+    match = {w: [c for c in c_nums if same(w_nums[w], c_nums[c])] for w in w_nums}
+    back = {c: [w for w in w_nums if same(w_nums[w], c_nums[c])] for c in c_nums}
+    if any(len(m) != 1 for m in match.values()) or any(len(m) != 1 for m in back.values()):
+        return None
+    return w_rows, {w: c_rows[match[w][0]] for w in w_rows}
 
 
 def _same_count(a: Scalar | None, b: Scalar | None) -> bool:
@@ -271,3 +311,33 @@ def group_set_verdict(writer: Attempt, checker: Attempt) -> Verdict | None:
                    reason=f"The two methods returned different groups: the writer has {len(w_set)} and the checker "
                           f"has {len(c_set)}; one included groups the other left out.",
                    feedback=FEEDBACK["groups"])
+
+
+def agreed_on_shared_groups(writer: Attempt, checker: Attempt, facts: dict) -> tuple[list[int], int, int] | None:
+    """For two tables whose group sets differ (one method returned groups the other left out): (indexes of the writer's
+    rows that both methods produced, how many writer-only groups, how many checker-only groups) when those shared groups
+    agree in every count and value; None when there are no shared groups, nothing is left out, or a shared group differs.
+
+    Only the shared rows are verified, so only they can be shown. The caller decides when to use this (after the rounds
+    ran out), because a group only one method found can also mean a filter only one of them applied."""
+    try:
+        w_keys, _, _ = _layout(writer)
+        c_keys, _, _ = _layout(checker)
+        if not w_keys or len(w_keys) != len(c_keys):
+            return None
+        w_rows, c_rows = _group_rows(writer, checker, w_keys, _by_name(w_keys, c_keys))
+    except _Problem:
+        return None
+    shared = [group for group in w_rows if group in c_rows]
+    only_writer, only_checker = len(w_rows) - len(shared), len(c_rows) - len(shared)
+    if not shared or (only_writer == 0 and only_checker == 0):
+        return None
+
+    def restricted(attempt: Attempt, rows: dict) -> Attempt:
+        table = Table(columns=list(attempt.run.answer.columns), rows=[rows[group] for group in shared])
+        return attempt.model_copy(update={"run": attempt.run.model_copy(update={"answer": table})})
+
+    if compare_tables(restricted(writer, w_rows), restricted(checker, c_rows), facts) is not None:
+        return None
+    position = {id(row): index for index, row in enumerate(writer.run.answer.rows)}
+    return sorted(position[id(w_rows[group])] for group in shared), only_writer, only_checker
