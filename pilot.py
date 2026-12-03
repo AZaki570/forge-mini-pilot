@@ -4,7 +4,7 @@ Usage:
     python pilot.py "How many patients were ventilated?"
 
 Pick a provider in .env (see .env.example):
-    PROVIDER=openai | anthropic | azure
+    PROVIDER=openai | anthropic | azure | llama_cpp
 """
 import os
 import re
@@ -17,6 +17,8 @@ load_dotenv()
 
 DATA_PATH = "data/icu_synthetic_patient_days.csv"
 DICTIONARY_PATH = "data/data_dictionary.csv"
+LLAMA_CPP_DEFAULT_BASE_URL = "http://127.0.0.1:9931/v1"
+LLAMA_CPP_DEFAULT_MODEL = "ggml-org/gemma-4-E2B-it-GGUF:Q8_0"
 
 SYSTEM_PROMPT = """You are a careful clinical data analyst. You answer questions about a pandas
 DataFrame called `df` by writing Python code.
@@ -66,17 +68,32 @@ def call_llm(user_prompt):
 
     if provider == "azure":
         from openai import AzureOpenAI
+        deployment = os.getenv("AZURE_OPENAI_DEPLOYMENT") or model
         client = AzureOpenAI(
-            api_key=os.getenv("API_KEY"),
-            azure_endpoint=os.getenv("AZURE_ENDPOINT"),
-            api_version=os.getenv("AZURE_API_VERSION", "2024-12-01-preview"),
+            api_key=os.getenv("AZURE_OPENAI_API_KEY") or os.getenv("API_KEY"),
+            azure_endpoint=os.getenv("AZURE_OPENAI_ENDPOINT") or os.getenv("AZURE_ENDPOINT"),
+            api_version=(
+                os.getenv("AZURE_OPENAI_API_VERSION")
+                or os.getenv("AZURE_API_VERSION", "2024-12-01-preview")
+            ),
+        )
+    elif provider == "llama_cpp":
+        from openai import OpenAI
+        deployment = os.getenv("LLAMA_CPP_MODEL", LLAMA_CPP_DEFAULT_MODEL)
+        base_url = os.getenv("LLAMA_CPP_BASE_URL", LLAMA_CPP_DEFAULT_BASE_URL).rstrip("/")
+        if not base_url.endswith("/v1"):
+            base_url = f"{base_url}/v1"
+        client = OpenAI(
+            api_key=os.getenv("LLAMA_CPP_API_KEY", "local"),
+            base_url=base_url,
         )
     else:
         from openai import OpenAI
         client = OpenAI(api_key=os.getenv("API_KEY"))
 
     response = client.chat.completions.create(
-        model=model or "gpt-4o-mini",
+        model=(deployment if provider in {"azure", "llama_cpp"} else model)
+        or "gpt-4o-mini",
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": user_prompt},

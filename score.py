@@ -21,7 +21,7 @@ def answers_match(model_answer, gold_answer, tolerance=0.06):
 
 
 def main():
-    benchmark = pd.read_csv("benchmark.csv")
+    benchmark = pd.read_csv("backend/forge/benchmark.csv")
     saved_responses = None
     if "--responses" in sys.argv:
         with open(sys.argv[sys.argv.index("--responses") + 1]) as responses_file:

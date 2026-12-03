@@ -1,0 +1,1 @@
+"""SecureQuery FastAPI service."""
