@@ -9,3 +9,18 @@ backend/verified_examples.jsonl
 .ruff_cache/
 .DS_Store
 backend/answer_store.sqlite*
+
+# Development suites and scratch files kept locally, not in the repository
+backend/question_bank/
+backend/generalization/
+backend/tools/
+backend/llm_checker/test/
+backend/sql_agent/test/test_dictionary_driven.py
+backend/tests/test_answer_explanation.py
+backend/tests/test_dataset_roles.py
+backend/tests/test_dictionary_contract.py
+backend/tests/test_query_spec.py
+backend/tests/test_query_spec_dictionary.py
+backend/tests/test_query_spec_heldout.py
+backend/tests/test_question_bank.py
+securequery/public/securequery-mark.png

@@ -156,6 +156,7 @@ def test_share_among_subset_adds_up_to_100_and_only_counts_ventilated_survivors(
 # --- the same skeletons, localised from another dataset's dictionary roles -------------------------------------------------
 def test_localise_fills_placeholders_from_the_active_dictionary_and_runs():
     import duckdb
+    pytest.importorskip("backend.generalization")  # development suite, not in the repository
     from backend.generalization import harness
     from question.recipes import RECIPES, localise
 

@@ -309,8 +309,10 @@ def test_a_follow_up_never_uses_the_form_even_on_a_correction():
 
 
 def _compiled_sqls(frame):
+    pytest.importorskip("backend.tests.test_query_spec")  # development suite, not in the repository
     from backend.tests import test_query_spec as tq
     from question.query_spec import apply_question_hints, compile_spec
+    pytest.importorskip("question_bank")  # development suite, not in the repository
     from question_bank import bank
 
     cases = [

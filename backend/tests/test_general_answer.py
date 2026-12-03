@@ -39,6 +39,7 @@ def test_data_questions_never_leave_the_sql_pipeline(question):
 
 
 def test_every_question_in_the_data_bank_stays_on_the_data_route():
+    pytest.importorskip("question_bank")  # development suite, not in the repository
     from question_bank.bank import BANK
 
     for entry in BANK:

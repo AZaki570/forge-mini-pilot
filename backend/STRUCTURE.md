@@ -16,9 +16,6 @@ Run everything from the repo root with `PYTHONPATH=backend` Top-level packages u
 | `verification/` | Cross-check loop, referee glue, explanations, question log |
 | `viz_agent/` | Chart proposals: which charts to draw for a result and how (the browser draws them) |
 | `py_sandbox/` | Restricted Python runner |
-| `question_bank/` | Dev and held-out questions with pandas truths, live runner |
-| `generalization/` | Alien-dataset fixtures, probes, and the dictionary contract scan (test support) |
-| `tools/` | Scripts that are not part of the app: `measure_tokens.py` counts prompt tokens per call type, no model calls |
 | `tests/` | Backend-wide tests, flat. Package tests live next to their code in `<package>/test/` |
 
 Runtime files (git-ignored, written by the app): `question_log.jsonl`, `data_team_reports.jsonl`, `sql_agent/agent.log`,
@@ -27,7 +24,6 @@ Runtime files (git-ignored, written by the app): `question_log.jsonl`, `data_tea
 ## Rules
 
 - No loose modules in `backend/`: a new module goes into the package that owns the job.
-- Column meaning comes from `core.dataset_roles`; `python backend/generalization/contract_scan.py` must report 0 violations.
 - `backend/tests/` must not contain an `__init__.py` (the tests there import each other as plain modules).
 - Tests: `PYTHONPATH=backend python -m pytest backend --ignore=backend/py_sandbox`.
 
