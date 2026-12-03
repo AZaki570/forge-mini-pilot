@@ -43,7 +43,7 @@ const SECTION_LABELS: Record<SectionId, string> = {
   "summary-table": "Summary table",
 };
 
-const prepareInsights = (d: Dataset) => {
+export const prepareInsights = (d: Dataset) => {
   getInsightPage(d);
 };
 

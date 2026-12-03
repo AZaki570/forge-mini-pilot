@@ -3,6 +3,7 @@
 // so each call resolves to a value the caller can act on instead of throwing.
 import type { AnalysisResult, Dataset } from "@/lib/types";
 import { restoreThread, THREAD_VERSION } from "@/lib/threadShape";
+import { BROWSER_STORAGE_ALLOWED } from "./storagePolicy";
 
 const DB_NAME = "securequery";
 const DB_VERSION = 1;
@@ -23,6 +24,8 @@ export interface RememberedState {
 let dbPromise: Promise<IDBDatabase> | null = null;
 
 function openDb(): Promise<IDBDatabase> {
+  // A build that keeps nothing in the browser never opens the database, so nothing is created or written.
+  if (!BROWSER_STORAGE_ALLOWED) return Promise.reject(new Error("Browser storage is off"));
   if (dbPromise) return dbPromise;
   dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
     if (typeof indexedDB === "undefined") return reject(new Error("IndexedDB unavailable"));

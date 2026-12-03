@@ -22,6 +22,16 @@ export interface FinalResultPayload {
     truncated: boolean;
   } | null;
   /** Set when the charts need the table reshaped (one row per measure); the charts' axes name its columns. */
+  /** Excerpts of the dataset documentation an answer was written from (an answer taken from the documentation). */
+  evidence?: {
+    rank: number;
+    source_type: string;
+    source_name: string;
+    section: string;
+    columns?: string | null;
+    excerpt: string;
+    cited?: boolean;
+  }[] | null;
   /** True when the question named the chart: only that chart was made, with no other kinds offered. */
   chart_requested?: boolean;
   chart_data?: {
@@ -60,10 +70,6 @@ export interface AgentPresentationPayload {
   log_scale?: boolean;
   /** "model" when the visualization agent chose it; "inferred" for the data-based fallback. */
   source?: "model" | "inferred" | null;
-  python_code?: string | null;
-  python_code_seaborn?: string | null;
-  /** The server left the scripts out of the response; the Python tab asks for them. */
-  code_on_demand?: boolean;
   x_label?: string | null;
   y_label?: string | null;
   color_label?: string | null;
@@ -198,13 +204,6 @@ function buildChartView(
     chartYLabel: presentation.y_label ?? undefined,
     chartTitle: presentation.title ?? undefined,
     chartDescription: presentation.description ?? undefined,
-    pythonCode: presentation.python_code ?? undefined,
-    pythonCodeSeaborn: presentation.python_code_seaborn ?? undefined,
-    pythonKind: presentation.python_code || presentation.python_code_seaborn ? requested : undefined,
-    presentationSpec:
-      presentation.python_code || presentation.python_code_seaborn || presentation.code_on_demand
-        ? { ...presentation }
-        : undefined,
   };
 }
 
@@ -363,10 +362,6 @@ export function mapAgentResultToAnalysis(
     chartYLabel: primary?.chartYLabel ?? presentation?.y_label ?? undefined,
     chartTitle: primary?.chartTitle ?? presentation?.title ?? undefined,
     chartDescription: primary?.chartDescription ?? presentation?.description ?? undefined,
-    pythonCode: primary?.pythonCode,
-    pythonCodeSeaborn: primary?.pythonCodeSeaborn,
-    pythonKind: primary?.pythonKind,
-    presentationSpec: primary?.presentationSpec,
     chartViews: chartViews.length > 1 ? chartViews : undefined,
     taskType,
     chartData,
@@ -379,6 +374,18 @@ export function mapAgentResultToAnalysis(
     crossCheck,
     answerSql: meta?.sql ?? null,
     answerId: meta?.answer_id ?? null,
+    evidence:
+      payload.status === "success" && Array.isArray(payload.evidence) && payload.evidence.length > 0
+        ? payload.evidence.map((e) => ({
+            rank: e.rank,
+            sourceType: e.source_type,
+            sourceName: e.source_name,
+            section: e.section,
+            columns: e.columns ?? undefined,
+            excerpt: e.excerpt,
+            cited: Boolean(e.cited),
+          }))
+        : undefined,
     parts: parts.length > 0 ? parts : undefined,
     methodology: {
       testName: "SQL agent (LangGraph)",

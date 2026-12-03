@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useState, type RefObject } from "react";
-import { ArrowUp, Pin, Square, X } from "lucide-react";
+import { ArrowUp, HelpCircle, Pin, Square, X } from "lucide-react";
 import type { Pin as PinItem } from "@/lib/persist";
 
 const MAX_HEIGHT_PX = 168;
@@ -50,11 +50,20 @@ export function ChatComposer({
   pinsPersist: boolean;
   placeholder?: string;
   hint?: string;
-  /** Open the "how to ask" guide: on the first visit to the page, before any question has been asked. */
+  /** First visit to the page, before any question has been asked: the guide button says so. It never opens by itself. */
   guideOpen?: boolean;
 }) {
-  const [guide, setGuide] = useState(guideOpen);
-  useEffect(() => setGuide(guideOpen), [guideOpen]);
+  const newHere = guideOpen;
+  const [guide, setGuide] = useState(false);
+  // Escape closes the guide (and does not also stop a running analysis).
+  useEffect(() => {
+    if (!guide) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setGuide(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [guide]);
   // Grow to fit the text, up to a cap, then scroll inside the box.
   useLayoutEffect(() => {
     const el = inputRef.current;
@@ -117,42 +126,68 @@ export function ChatComposer({
         </div>
       )}
 
-      <details
-        open={guide}
-        onToggle={(e) => setGuide((e.currentTarget as HTMLDetailsElement).open)}
-        className="mb-3 rounded-lg border border-[#c9b8e6] bg-[#f4f0fa] text-[13px] text-[#3d3a45]"
-      >
-        <summary className="cursor-pointer select-none px-3.5 py-2 text-[14px] font-semibold text-[#3b1f66] focus-visible:outline-2 focus-visible:outline-[#4e2a84]">
-          Read this first: how to ask for the best results
-        </summary>
-        <div className="space-y-2.5 px-3.5 pb-3.5 pt-1">
-          <p className="text-[14px] leading-relaxed text-[#1c1a22]">
-            <strong className="font-semibold">Specificity matters a lot.</strong> The more specific the question, the better the
-            answer. You can even say the exact format you want back, such as the columns of the table or the kind of chart.
-          </p>
-          <ul className="space-y-1.5">
-            {ASK_TIPS.map((tip) => (
-              <li key={tip.label}>
-                <span className="font-semibold text-[#1c1a22]">{tip.label}.</span> {tip.text}
-              </li>
-            ))}
-          </ul>
-          <div className="grid gap-2 sm:grid-cols-2">
-            <p className="rounded-md bg-white px-3 py-2 text-[#55525e]">
-              <span className="font-semibold text-[#1c1a22]">Vague:</span> &ldquo;How did the older patients do?&rdquo;
-            </p>
-            <p className="rounded-md bg-white px-3 py-2 text-[#55525e]">
-              <span className="font-semibold text-[#1c1a22]">Specific:</span> &ldquo;Among patients aged 65 or older, show the
-              number of patients and the in-hospital mortality rate for each diagnosis category, as one table with a column for
-              each.&rdquo;
-            </p>
+      <div className="relative mb-2">
+        <button
+          type="button"
+          onClick={() => setGuide((open) => !open)}
+          aria-expanded={guide}
+          aria-controls="ask-guide"
+          className="flex w-full items-center gap-2 rounded-lg border border-[#4e2a84] bg-[#f4f0fa] px-3 py-2 text-left text-[14px] font-semibold text-[#3b1f66] hover:bg-[#ebe3f6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4e2a84]"
+        >
+          <HelpCircle className="h-4 w-4 shrink-0" aria-hidden />
+          <span>How to ask a question for the best results</span>
+          <span className="ml-auto shrink-0 text-[12px] font-medium underline underline-offset-2">
+            {guide ? "Close" : newHere ? "New here? Open" : "Open"}
+          </span>
+        </button>
+        {guide && (
+          <div
+            id="ask-guide"
+            role="dialog"
+            aria-label="How to ask for the best results"
+            className="absolute bottom-full left-0 z-20 mb-2 max-h-[min(60vh,28rem)] w-[min(34rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border border-[#d4d0dd] bg-white p-4 text-[13px] text-[#3d3a45] shadow-[0_8px_28px_rgba(28,26,34,0.16)]"
+          >
+            <div className="mb-2 flex items-start justify-between gap-3">
+              <h3 className="text-[14px] font-semibold text-[#1c1a22]">How to ask for the best results</h3>
+              <button
+                type="button"
+                onClick={() => setGuide(false)}
+                aria-label="Close the guide"
+                className="rounded-md p-1 text-[#6b6875] hover:bg-[#f4f0fa] hover:text-[#1c1a22]"
+              >
+                <X className="h-4 w-4" aria-hidden />
+              </button>
+            </div>
+            <div className="space-y-2.5">
+              <p className="text-[14px] leading-relaxed text-[#1c1a22]">
+                <strong className="font-semibold">Specificity matters a lot.</strong> The more specific the question, the better
+                the answer. You can even say the exact format you want back, such as the columns of the table or the kind of chart.
+              </p>
+              <ul className="space-y-1.5">
+                {ASK_TIPS.map((tip) => (
+                  <li key={tip.label}>
+                    <span className="font-semibold text-[#1c1a22]">{tip.label}.</span> {tip.text}
+                  </li>
+                ))}
+              </ul>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <p className="rounded-md bg-[#f7f6fa] px-3 py-2 text-[#55525e]">
+                  <span className="font-semibold text-[#1c1a22]">Vague:</span> &ldquo;How did the older patients do?&rdquo;
+                </p>
+                <p className="rounded-md bg-[#f7f6fa] px-3 py-2 text-[#55525e]">
+                  <span className="font-semibold text-[#1c1a22]">Specific:</span> &ldquo;Among patients aged 65 or older, show the
+                  number of patients and the in-hospital mortality rate for each diagnosis category, as one table with a column
+                  for each.&rdquo;
+                </p>
+              </div>
+              <p className="text-[#55525e]">
+                Ask one thing at a time when you can. A question with a second table that is grouped differently is answered in
+                parts, and a vague question may come back with a question of its own.
+              </p>
+            </div>
           </div>
-          <p className="text-[#55525e]">
-            Ask one thing at a time when you can. A question with a second table that is grouped differently is answered in
-            parts, and a vague question may come back with a question of its own.
-          </p>
-        </div>
-      </details>
+        )}
+      </div>
 
       <form
         onSubmit={(e) => {
@@ -208,9 +243,7 @@ export function ChatComposer({
           </button>
         )}
       </form>
-      <p className="mt-1.5 px-1 text-[12px] text-[#6b6875]">
-        {hint}
-      </p>
+      <p className="mt-1.5 px-1 text-[12px] text-[#6b6875]">{hint}</p>
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { drain } from "./heavyCompute";
 import {
   buildHistogram,
   finiteOnly,
@@ -343,10 +344,21 @@ export function computeInsightExtras(
   plan: InsightPlan,
   view: PatientView | null = null,
 ): InsightExtras {
+  return drain(insightExtrasSteps(full, insights, plan, view));
+}
+
+/** The same work with a yield between its passes, for the background run. */
+export function* insightExtrasSteps(
+  full: Dataset,
+  insights: DatasetInsightBundle,
+  plan: InsightPlan,
+  view: PatientView | null = null,
+): Generator<void, InsightExtras> {
   const dataset = strideSample(full, EXTRAS_SAMPLE_ROWS);
   const sampled = dataset !== full;
   const n = dataset.rows.length;
   const scanRows = scanColumns(dataset);
+  yield;
   // Patient-level columns are profiled on one row per patient, daily ones on the ICU-day rows.
   const scanPatients = view ? new Map(scanColumns(view.dataset).map((s) => [s.name, s])) : null;
   const scan = scanRows.map((s) => (view && scanPatients && view.fixed.has(s.name) ? scanPatients.get(s.name) ?? s : s));
@@ -354,6 +366,7 @@ export function computeInsightExtras(
   const summaries = new Map(insights.continuousSummaries.map((c) => [c.variable, c]));
   const flagSet = new Set(plan.flags.map((f) => f.variable));
 
+  yield;
   // Outliers: beyond 1.5 x IQR from the quartiles.
   const outliers: OutlierRow[] = [];
   for (const c of plan.distributions) {
@@ -400,8 +413,10 @@ export function computeInsightExtras(
     };
   });
 
+  yield;
   const duplicates = duplicateRows(full);
 
+  yield;
   // Dates and day counters would "explain" anything that drifts over time; they are not groups or measures here.
   const timeLike = (name: string) => /(^|_)(date|datetime|timestamp|day|days|time|hour|hours|index)$/i.test(name);
   const skip = new Set(scan.filter((s) => s.dateShare >= 0.9 || timeLike(s.name)).map((s) => s.name));
@@ -410,6 +425,7 @@ export function computeInsightExtras(
   const both = (g: string, m: string) => Boolean(view && view.fixed.has(g) && view.fixed.has(m));
   // A pair of patient-level variables is compared across patients; any pair with a daily measurement across ICU days.
   const rowEffects = groups.length && measures.length ? groupEffects(dataset, groups, measures, (g, m) => !both(g, m)) : [];
+  yield;
   const patientGroups = view ? groupColumns(view.dataset, insights, plan, skip).filter((g) => view.fixed.has(g.name)) : [];
   const patientMeasures = view ? measures.filter((m) => view.fixed.has(m)) : [];
   const patientEffects =
@@ -420,6 +436,7 @@ export function computeInsightExtras(
     .sort((a, b) => b.eta2 - a.eta2)
     .slice(0, 8);
 
+  yield;
   const associations: Association[] = [];
   const patientByName = new Map(patientGroups.map((g) => [g.name, g]));
   for (let i = 0; i < groups.length; i++) {
@@ -433,6 +450,7 @@ export function computeInsightExtras(
   }
   associations.sort((a, b) => b.v - a.v);
 
+  yield;
   const idColumn = plan.grain.idColumn;
   const structure =
     plan.grain.repeated && idColumn
@@ -443,8 +461,10 @@ export function computeInsightExtras(
         )
       : null;
 
+  yield;
   const checks = buildChecks({ dataset: full, profile, duplicates, outliers, plan });
 
+  yield;
   return {
     profile,
     checks,

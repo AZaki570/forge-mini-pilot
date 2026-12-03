@@ -115,12 +115,7 @@ export interface ChartViewSpec {
   chartYLabel?: string;
   chartTitle?: string;
   chartDescription?: string;
-  /** Standalone Plotly script for the kind in `pythonKind` (backend-generated). */
-  pythonCode?: string;
-  pythonCodeSeaborn?: string;
-  pythonKind?: ChartKind;
   /** Backend chart spec, sent back (never code) when the Python tab runs the chart. */
-  presentationSpec?: Record<string, unknown>;
 }
 
 /** How an answer was computed, written by the backend: the plan, the columns it read (as the dictionary describes them) and what it assumed. */
@@ -138,6 +133,18 @@ export interface HowComputed {
   steps: string[];
   columns: { name: string; meaning: string; level: string | null; usedFor: string }[];
   assumptions: string[];
+}
+
+/** One excerpt of the dataset documentation (a preparation notebook or the research paper) an answer was written from. */
+export interface EvidenceItem {
+  rank: number;
+  sourceType: "notebook" | "research_paper" | string;
+  sourceName: string;
+  section: string;
+  columns?: string;
+  excerpt: string;
+  /** The answer cites this excerpt by its number. */
+  cited: boolean;
 }
 
 export interface AnalysisResult {
@@ -163,10 +170,6 @@ export interface AnalysisResult {
   chartYLabel?: string;
   chartTitle?: string;
   chartDescription?: string;
-  pythonCode?: string;
-  pythonCodeSeaborn?: string;
-  pythonKind?: ChartKind;
-  presentationSpec?: Record<string, unknown>;
   crossCheck?: CrossCheckResult | null;
   /** The answer's SQL on its own, for saving a verified example. */
   answerSql?: string | null;
@@ -174,6 +177,8 @@ export interface AnalysisResult {
   answerId?: string | null;
   /** Plain-language account of how the answer was computed; absent for general or failed answers. */
   howComputed?: HowComputed;
+  /** Set on an answer taken from the dataset documentation: the excerpts it was written from (it has no table). */
+  evidence?: EvidenceItem[];
   /** Set when this answer came from the store of verified answers. */
   reused?: Reused;
   /** A question with several parts: each part is its own checked answer, shown below the main one. */

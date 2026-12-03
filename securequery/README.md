@@ -39,7 +39,7 @@ rated. Unset it, or set it to `on`, to check again.
 ## Forge pipeline engine (experimental)
 
 Set `SECUREQUERY_ENGINE=forge` in the repository-root `.env` and restart the API to answer questions with the forge pipeline
-(`forge/pipeline.py`) instead of the LangGraph SQL agent: a pandas writer and an independent pandas checker, both written by
+(`backend/forge/pipeline.py`) instead of the LangGraph SQL agent: a pandas writer and an independent pandas checker, both written by
 the selected model provider and compared by the plain-code referee. Results use the same screens, including the
 cannot-verify explanation. It is not complete: follow-up questions do not see earlier conversation, answers cannot be rated
 or saved as examples, and the code tab shows pandas code (as comments) rather than SQL. Unset it, or set `sql_agent`, to go
@@ -50,7 +50,7 @@ back to the default.
 The second method that checks the SQL agent's answer is one of two, never both at once (the project's architecture notes say
 "one checker, not two"). Set `SECUREQUERY_CHECKER` in the repository-root `.env` and restart the API:
 
-- `pandas` (default): a model writes a pandas calculation, run in a restricted sandbox (`forge/`).
+- `pandas` (default): a model writes a pandas calculation, run in a restricted sandbox (`backend/forge/`).
 - `llm`: the separate SQL checker in `backend/llm_checker`, which writes its own SQL with its own counting rules, a
   deterministic grain check and a self-review, then runs it read-only on the same cohort. By default it uses the model provider
   selected in the app; set `CHECKER_PROVIDER` (see `.env.example`) to use a different model, which makes the two methods more independent.

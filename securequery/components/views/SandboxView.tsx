@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Download, History, Play, Wand2 } from "lucide-react";
 import { useDataset } from "@/context/DatasetProvider";
@@ -44,6 +45,11 @@ import {
 } from "@/lib/pythonSandbox";
 import { safeFormatSql } from "@/lib/sqlFormat";
 import type { ChartKind } from "@/lib/types";
+
+const SandboxFigure = dynamic(() => import("@/components/SandboxFigure"), {
+  ssr: false,
+  loading: () => <div className="p-6 text-[13px] text-[#6b6875]">Loading figure…</div>,
+});
 
 type ResultTab = "table" | "chart";
 
@@ -602,7 +608,7 @@ function PythonHelp({ info, rowsAreDays }: { info: PythonInfo; rowsAreDays: bool
     dictionary: "the data dictionary DataFrame",
     sql: 'run read-only SQL, e.g. sql("SELECT ... FROM patients"), and get a DataFrame',
     result: "assign a DataFrame, Series or value to show it as a table",
-    fig: "a Plotly figure shown as an image (Matplotlib and seaborn plots show automatically)",
+    fig: "a Plotly figure, drawn in the page (Matplotlib and seaborn plots show automatically as images)",
   };
   return (
     <section
@@ -689,12 +695,20 @@ function PythonResults({
                 <img src={run.image} alt="Figure produced by your code" className="mt-2 h-auto max-w-full border border-[#e6e4eb]" />
               </section>
             )}
+            {run.figure && (
+              <section aria-label="Figure" className="px-4 py-3">
+                <h3 className="text-[12px] font-semibold text-[#55525e]">Figure</h3>
+                <div className="mt-2 border border-[#e6e4eb]">
+                  <SandboxFigure figure={run.figure} />
+                </div>
+              </section>
+            )}
             {run.image_error && (
               <p role="status" className="mx-4 my-3 rounded-lg border border-[#e8d9a8] bg-[#fff8e6] px-3 py-2 text-[13px] text-[#6b4a00]">
                 Figure not shown: {run.image_error}
               </p>
             )}
-            {run.status === "success" && !run.stdout && run.columns.length === 0 && !run.image && !run.image_error && (
+            {run.status === "success" && !run.stdout && run.columns.length === 0 && !run.image && !run.figure && !run.image_error && (
               <p className="px-4 py-6 text-[14px] text-[#55525e]">
                 The code ran and produced no output. Print something, assign <code className="font-mono">result</code>, or draw a figure.
               </p>

@@ -1,5 +1,6 @@
 import { pickRecommendedCharts } from "./chartRecommendations";
 import type { AnalysisResult } from "./types";
+import { deviceStore, tabStore } from "./storagePolicy";
 
 export type SandboxCell = string | number | boolean | null | unknown[] | Record<string, unknown>;
 export type SandboxRow = Record<string, SandboxCell>;
@@ -146,7 +147,7 @@ export function pushHistory(history: HistoryEntry[], entry: HistoryEntry): Histo
 
 export function loadHistory(datasetId: string): HistoryEntry[] {
   try {
-    const raw = window.localStorage.getItem(historyKey(datasetId));
+    const raw = deviceStore.get(historyKey(datasetId));
     const parsed = raw ? (JSON.parse(raw) as unknown) : [];
     if (!Array.isArray(parsed)) return [];
     return parsed
@@ -159,7 +160,7 @@ export function loadHistory(datasetId: string): HistoryEntry[] {
 
 export function saveHistory(datasetId: string, history: HistoryEntry[]): void {
   try {
-    window.localStorage.setItem(historyKey(datasetId), JSON.stringify(history.slice(0, HISTORY_LIMIT)));
+    deviceStore.set(historyKey(datasetId), JSON.stringify(history.slice(0, HISTORY_LIMIT)));
   } catch {
     /* storage unavailable: history is a convenience only */
   }
@@ -167,7 +168,7 @@ export function saveHistory(datasetId: string, history: HistoryEntry[]): void {
 
 export function clearHistory(datasetId: string): void {
   try {
-    window.localStorage.removeItem(historyKey(datasetId));
+    deviceStore.remove(historyKey(datasetId));
   } catch {
     /* ignore */
   }
@@ -180,7 +181,7 @@ const DRAFT_KEY = "securequery.sandbox.draft";
 /** Stashes SQL for the sandbox page to pick up (sessionStorage so it never outlives the tab). */
 export function stashSandboxDraft(sql: string): void {
   try {
-    window.sessionStorage.setItem(DRAFT_KEY, sql);
+    tabStore.set(DRAFT_KEY, sql);
   } catch {
     /* ignore */
   }
@@ -188,8 +189,8 @@ export function stashSandboxDraft(sql: string): void {
 
 export function takeSandboxDraft(): string | null {
   try {
-    const sql = window.sessionStorage.getItem(DRAFT_KEY);
-    if (sql !== null) window.sessionStorage.removeItem(DRAFT_KEY);
+    const sql = tabStore.get(DRAFT_KEY);
+    if (sql !== null) tabStore.remove(DRAFT_KEY);
     return sql;
   } catch {
     return null;
@@ -213,7 +214,7 @@ const textKey = (key: string) => `securequery.sandbox.text.${key}`;
 
 export function loadEditorText(key: string): string | null {
   try {
-    return window.sessionStorage.getItem(textKey(key));
+    return tabStore.get(textKey(key));
   } catch {
     return null;
   }
@@ -221,7 +222,7 @@ export function loadEditorText(key: string): string | null {
 
 export function saveEditorText(key: string, sql: string): void {
   try {
-    window.sessionStorage.setItem(textKey(key), sql);
+    tabStore.set(textKey(key), sql);
   } catch {
     /* ignore */
   }

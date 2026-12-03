@@ -467,9 +467,22 @@ export function buildEChartsOption(
   const showShare =
     !multi && !isLineFamily && isAdditiveMeasure(chartYKey) && yTotal > 0 && chartData.every((row) => (toNumber(row[chartYKey]) ?? 0) >= 0);
   const barText = (v: unknown) => (showShare ? shareText(toNumber(v as number | null), yTotal) : valueFmt(v));
-  const legend = multi
-    ? { bottom: 0, type: "scroll" as const, icon: "circle", itemWidth: 8, itemHeight: 8 }
-    : undefined;
+  // Every chart names what it draws: the series, and on a histogram the Q1, median and Q3 lines as well.
+  const legend = {
+    bottom: 0,
+    type: "scroll" as const,
+    icon: "circle",
+    itemWidth: 8,
+    itemHeight: 8,
+    ...(histogram
+      ? {
+          data: [
+            yName,
+            ...marks.map((m) => ({ name: m.name, icon: "path://M0,0L16,0L16,3L0,3Z", itemStyle: { color: markColor(m.name) } })),
+          ],
+        }
+      : {}),
+  };
   const labelText = xValues.map((value) => String(value ?? ""));
   const longestLabel = labelText.reduce((longest, text) => Math.max(longest, text.length), 0);
   // Long or many category labels are tilted so they never run into each other (or into the axis title below).
@@ -477,7 +490,7 @@ export function buildEChartsOption(
     !(isScatter && numericX) &&
     (xValues.length > 8 || (xValues.length >= 3 && longestLabel > 10) || longestLabel > 18);
   // Tilted labels name each category themselves, so the axis title would only crowd them: it is left out then.
-  const bottomPad = (multi ? 76 : 48) + (tiltLabels ? 26 : 0);
+  const bottomPad = 76 + (tiltLabels ? 26 : 0);
 
   const valueAxis = {
     type: "value" as const,
@@ -650,6 +663,17 @@ export function buildEChartsOption(
       nameGap: 16,
       nameTextStyle: { color: CHART_MUTED, fontSize: 12, align: "left" },
     },
-    series,
+    // Empty line series that exist only so the legend can name the quartile lines the bars carry.
+    series: [
+      ...series,
+      ...marks.map((m) => ({
+        name: m.name,
+        type: "line" as const,
+        data: [],
+        symbol: "none",
+        lineStyle: { color: markColor(m.name), type: "dashed" as const, width: 2 },
+        itemStyle: { color: markColor(m.name) },
+      })),
+    ],
   };
 }

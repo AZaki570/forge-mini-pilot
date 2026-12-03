@@ -13,6 +13,7 @@ import { HelpCircle } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useEffect, useReducer, useState } from "react";
 import { DatasetProvider, useDataset } from "@/context/DatasetProvider";
+import { BackgroundWarmUp } from "@/components/BackgroundWarmUp";
 import { GuidedTour } from "@/components/GuidedTour";
 import { TOUR_STEPS } from "@/lib/tourSteps";
 import { browserStorage, readTourFlag, tourReducer, TOUR_CLOSED, type TourAction } from "@/lib/tourState";
@@ -115,6 +116,7 @@ export function SecureQueryApp() {
   return (
     <DatasetProvider>
       <AppFrame />
+      <BackgroundWarmUp />
     </DatasetProvider>
   );
 }

@@ -161,8 +161,8 @@ export const FAQ: FaqEntry[] = [
     category: "Tools and pages",
     question: "Can I change a chart or export it?",
     answer:
-      "Yes. In the Chart tab you can switch chart types and the renderer (ECharts or Plotly) and export a PNG. The Python tab shows a script for the chart you are viewing and can render it on the server using synthetic data only.",
-    keywords: ["chart", "graph", "plot", "export", "png", "python", "plotly", "seaborn"],
+      "Yes. In the Chart tab you can switch chart types and the renderer (ECharts or Plotly) and use Save image to download the chart you are viewing as a PNG.",
+    keywords: ["chart", "graph", "plot", "export", "png", "save", "download", "plotly"],
   },
   {
     id: "sandbox",

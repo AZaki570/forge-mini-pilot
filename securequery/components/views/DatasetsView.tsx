@@ -1,5 +1,6 @@
 "use client";
 
+import { BROWSER_STORAGE_ALLOWED } from "@/lib/storagePolicy";
 import { BookOpen, FileText, Trash2, Upload, X } from "lucide-react";
 import { useDeferredValue, useMemo, useState } from "react";
 import { useDataset } from "@/context/DatasetProvider";
@@ -85,7 +86,9 @@ export function DatasetsView() {
         <div className="mb-2.5 flex flex-wrap items-baseline gap-2.5">
           <h2 className="text-[16px] font-semibold text-[#1c1a22]">Mounted datasets</h2>
           <span className="text-[13px] text-[#6b6875]">
-            Kept in this tab unless remembered. Original files stay on your device.
+            {BROWSER_STORAGE_ALLOWED
+              ? "Kept in this tab unless remembered. Original files stay on your device."
+              : "Kept in this tab only; nothing is stored in this browser. Original files stay on your device."}
           </span>
         </div>
         <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
@@ -130,6 +133,7 @@ export function DatasetsView() {
                   {d.rows.length.toLocaleString("en-US")} {getGrain(d).repeated ? "ICU days (one row per day)" : "rows"}, {d.columns.length} variables
                 </span>
               </button>
+              {BROWSER_STORAGE_ALLOWED ? (
               <button
                 type="button"
                 role="switch"
@@ -150,6 +154,7 @@ export function DatasetsView() {
                 </span>
                 Remember on this device
               </button>
+              ) : null}
               <button
                 type="button"
                 aria-label={`Remove ${fileStem(d.fileName || d.name)}`}

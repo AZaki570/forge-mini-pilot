@@ -1,3 +1,4 @@
+import { drain } from "./heavyCompute";
 import { numericColumn } from "./datasetInsights";
 import type { EChartsOption } from "echarts";
 import {
@@ -829,17 +830,15 @@ function missingnessPatterns(dataset: Dataset, facts: ColumnFacts[]): AutoChartS
  * so a different cohort yields a different set.
  */
 /** The seven chart lanes for one dataset, each ranked best first. */
-function lanesFor(dataset: Dataset): AutoChartSpec[][] {
+/** One builder per step, so a background run can yield between them (together they can take over a second). */
+function* lanesFor(dataset: Dataset): Generator<void, AutoChartSpec[][]> {
   const facts = profileColumns(dataset);
-  return [
-    outcomeRates(dataset, facts),
-    groupComparisons(dataset, facts),
-    activityOverTime(dataset, facts),
-    compositions(dataset, facts),
-    ageBandOutcomes(dataset, facts),
-    measureByDay(dataset, facts),
-    missingnessPatterns(dataset, facts),
-  ];
+  const lanes: AutoChartSpec[][] = [];
+  for (const build of [outcomeRates, groupComparisons, activityOverTime, compositions, ageBandOutcomes, measureByDay, missingnessPatterns]) {
+    yield;
+    lanes.push(build(dataset, facts));
+  }
+  return lanes;
 }
 
 /**
@@ -847,23 +846,26 @@ function lanesFor(dataset: Dataset): AutoChartSpec[][] {
  * (age, sex, an outcome) is drawn from one row per patient so long stays do not count more; charts that involve a
  * daily measurement use the day rows.
  */
-export function generateAutoCharts(
-  dataset: Dataset,
-  view?: { dataset: Dataset; fixed: Set<string>; idColumn: string } | null,
-): AutoChartSpec[] {
+export function generateAutoCharts(dataset: Dataset, view?: PatientRows | null): AutoChartSpec[] {
+  return drain(autoChartSteps(dataset, view));
+}
+
+type PatientRows = { dataset: Dataset; fixed: Set<string>; idColumn: string };
+
+export function* autoChartSteps(dataset: Dataset, view?: PatientRows | null): Generator<void, AutoChartSpec[]> {
   if (dataset.rows.length < 30) return [];
   let lanes: AutoChartSpec[][];
   if (view && view.dataset.rows.length >= 30) {
     const allFixed = (spec: AutoChartSpec) => spec.columns.every((c) => view.fixed.has(c));
-    const rowLanes = lanesFor(dataset).map((lane) => lane.filter((spec) => !allFixed(spec)));
+    const rowLanes = (yield* lanesFor(dataset)).map((lane) => lane.filter((spec) => !allFixed(spec)));
     const fixedOnly: Dataset = {
       ...view.dataset,
       columns: view.dataset.columns.filter((c) => view.fixed.has(c.name)),
     };
-    const patientLanes = lanesFor(fixedOnly);
+    const patientLanes = yield* lanesFor(fixedOnly);
     lanes = rowLanes.map((lane, i) => [...lane, ...(patientLanes[i] ?? [])]);
   } else {
-    lanes = lanesFor(dataset);
+    lanes = yield* lanesFor(dataset);
   }
   lanes = lanes.map((lane) => [...lane].sort((x, y) => y.score - x.score));
   // Round-robin across kinds so the first view mixes chart types instead of three box plots in a row.

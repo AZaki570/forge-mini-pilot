@@ -19,8 +19,36 @@ export function cached<T extends object, R>(name: string, subject: T, compute: (
   return value;
 }
 
+/** Store a result computed elsewhere (by a background run), unless the page already computed it. */
+export function seed<R>(name: string, subject: object, value: R): void {
+  let bucket = caches.get(name);
+  if (!bucket) {
+    bucket = new WeakMap();
+    caches.set(name, bucket);
+  }
+  if (!bucket.has(subject)) bucket.set(subject, value);
+}
+
+/** Run a step-by-step computation to the end in one go (what a page does when it needs the result now). */
+export function drain<R>(steps: Generator<void, R>): R {
+  let next = steps.next();
+  while (!next.done) next = steps.next();
+  return next.value;
+}
+
 export function isCached(name: string, subject: object): boolean {
   return caches.get(name)?.has(subject) ?? false;
+}
+
+/**
+ * Fill a page's caches ahead of time (the same ones `useHeavyReady` checks), so opening the page finds the work done.
+ * Safe to call again: a dataset already prepared for `name` is skipped.
+ */
+export function warmUp(name: string, dataset: Dataset, prepare: (d: Dataset) => void): void {
+  cached(`${name}:gate`, dataset, (d) => {
+    prepare(d);
+    return true;
+  });
 }
 
 export function datasetWeight(dataset: Dataset): number {

@@ -1,4 +1,5 @@
 import type { SandboxRow, SandboxRun } from "./sandbox";
+import { deviceStore, tabStore } from "./storagePolicy";
 
 /** Mirrors GET /v1/python/info. The module list lives on the server so the UI cannot drift from it. */
 export interface PythonInfo {
@@ -31,8 +32,15 @@ export interface PythonRun {
   truncated: boolean;
   columns_truncated: boolean;
   image?: string | null;
+  /** A checked Plotly figure (traces and layout) the browser draws. */
+  figure?: SandboxFigureData | null;
   image_error?: string | null;
   elapsed_ms: number;
+}
+
+export interface SandboxFigureData {
+  data: Record<string, unknown>[];
+  layout: Record<string, unknown>;
 }
 
 export type SandboxMode = "sql" | "python";
@@ -89,7 +97,7 @@ export function pythonSummary(run: PythonRun | null, running: boolean): string {
         : `${shown} ${run.row_count === 1 ? "row" : "rows"}`,
     );
   }
-  if (run.image) parts.push("1 figure");
+  if (run.image || run.figure) parts.push("1 figure");
   parts.push(`${run.elapsed_ms} ms`);
   return parts.join(" · ");
 }
@@ -108,7 +116,7 @@ const textKey = (key: string) => `securequery.sandbox.pytext.${key}`;
 
 export function loadMode(key: string): SandboxMode {
   try {
-    return window.sessionStorage.getItem(modeKey(key)) === "python" ? "python" : "sql";
+    return tabStore.get(modeKey(key)) === "python" ? "python" : "sql";
   } catch {
     return "sql";
   }
@@ -116,7 +124,7 @@ export function loadMode(key: string): SandboxMode {
 
 export function saveMode(key: string, mode: SandboxMode): void {
   try {
-    window.sessionStorage.setItem(modeKey(key), mode);
+    tabStore.set(modeKey(key), mode);
   } catch {
     /* storage unavailable: the mode just is not remembered */
   }
@@ -124,7 +132,7 @@ export function saveMode(key: string, mode: SandboxMode): void {
 
 export function loadPythonText(key: string): string | null {
   try {
-    return window.sessionStorage.getItem(textKey(key));
+    return tabStore.get(textKey(key));
   } catch {
     return null;
   }
@@ -132,7 +140,7 @@ export function loadPythonText(key: string): string | null {
 
 export function savePythonText(key: string, code: string): void {
   try {
-    window.sessionStorage.setItem(textKey(key), code);
+    tabStore.set(textKey(key), code);
   } catch {
     /* storage unavailable */
   }

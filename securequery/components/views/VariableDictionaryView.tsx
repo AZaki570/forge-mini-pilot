@@ -12,29 +12,35 @@ import {
   exportCodebookCsv,
 } from "@/lib/codebook";
 import { downloadTextFile } from "@/lib/csv";
-import { cached } from "@/lib/heavyCompute";
+import { cached, drain } from "@/lib/heavyCompute";
 import { getGrain, getPatientView } from "@/lib/patientLevel";
 import { histogramOption, timelineOption } from "@/lib/insightsCharts";
 import { detectVariableShape, formatShapeDate, type BinaryShape, type DateShape } from "@/lib/variableShapes";
 import { fmtNum } from "@/lib/stats";
 import type { CodebookEntry, Dataset, EmpiricalProfile } from "@/lib/types";
 
-function profilesFor(dataset: Dataset): Map<string, EmpiricalProfile | null> {
-  return cached("dict-profiles", dataset, (d) => {
-    // Rows are ICU days. A patient-level variable (age, sex) repeats on every day of a stay, so it is profiled on one
-    // row per patient; a daily measurement is profiled over ICU days. Each profile says which.
-    const view = getPatientView(d);
-    const m = new Map<string, EmpiricalProfile | null>();
-    for (const c of d.columns) {
-      const patientLevel = Boolean(view && view.fixed.has(c.name));
-      const profile = computeEmpiricalVariableProfile(patientLevel && view ? view.dataset : d, c.name);
-      m.set(c.name, profile && view ? { ...profile, basis: patientLevel ? "patients" : "days" } : profile);
-    }
-    return m;
-  });
+type Profiles = Map<string, EmpiricalProfile | null>;
+
+/** One column per step, so a background run can yield between columns. */
+export function* profileSteps(d: Dataset): Generator<void, Profiles> {
+  // Rows are ICU days. A patient-level variable (age, sex) repeats on every day of a stay, so it is profiled on one
+  // row per patient; a daily measurement is profiled over ICU days. Each profile says which.
+  const view = getPatientView(d);
+  const m: Profiles = new Map();
+  for (const c of d.columns) {
+    const patientLevel = Boolean(view && view.fixed.has(c.name));
+    const profile = computeEmpiricalVariableProfile(patientLevel && view ? view.dataset : d, c.name);
+    m.set(c.name, profile && view ? { ...profile, basis: patientLevel ? "patients" : "days" } : profile);
+    yield;
+  }
+  return m;
 }
 
-const prepareProfiles = (d: Dataset) => {
+function profilesFor(dataset: Dataset): Profiles {
+  return cached("dict-profiles", dataset, (d) => drain(profileSteps(d)));
+}
+
+export const prepareProfiles = (d: Dataset) => {
   profilesFor(d);
 };
 

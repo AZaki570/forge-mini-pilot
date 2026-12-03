@@ -182,4 +182,19 @@ describe("sankey", () => {
     expect(data[0].link.value).toEqual([5, 3]);
     expect(data[0].node.label).toEqual(["Home", "Home", "Rehab"]);
   });
+  it("puts a long legend beside the plot, so it cannot run into the axis title", () => {
+    const names = ["Medical ICU (MICU)", "Surgical ICU (SICU)", "Cardiac Care Unit", "Neuro ICU", "Coronary Care"];
+    const rows = names.flatMap((unit) => ["a", "b"].map((day) => ({ day, count: 3, unit })));
+    const many = buildPlotlyFigure(analysis(rows), "BAR").layout.legend;
+    expect(many?.orientation).toBe("v");
+    const few = buildPlotlyFigure(analysis(rows.filter((r) => r.unit === "Neuro ICU" || r.unit === "Coronary Care")), "BAR").layout.legend;
+    expect(few?.orientation).toBe("h");
+  });
+  it("names the quartile lines and the measure in the legend of a histogram", () => {
+    const bins = ["0-9", "10-19", "20-29", "30-39", "40-49", "50-59"];
+    const rows = bins.map((day, i) => ({ day, count: [3, 8, 20, 30, 12, 4][i]! }));
+    const { data, layout } = buildPlotlyFigure(analysis(rows, { chartSeriesKey: undefined, chartKind: "HISTOGRAM" }), "HISTOGRAM");
+    expect(layout.showlegend).toBe(true);
+    expect(data.map((trace) => (trace as { name?: string }).name)).toEqual(expect.arrayContaining(["Q1", "Median", "Q3"]));
+  });
 });

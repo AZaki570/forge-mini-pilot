@@ -15,7 +15,9 @@ import { parseCsvTextAsync, serializeDictionaryToCsv } from "@/lib/csv";
 import { validateDictionaryAgainstColumns } from "@/lib/dataDictionary";
 import { applyDescriptions, proposeDictionary } from "@/lib/dictionaryDetect";
 import { readTable } from "@/lib/tableParse";
+import { BROWSER_STORAGE_ALLOWED, purgeBrowserData } from "@/lib/storagePolicy";
 import { syncDatasetToSqlAgent } from "@/lib/datasetAgentSync";
+import { setSandboxRemount } from "@/lib/sandboxClient";
 import type { AnalysisResult, Dataset, NavView, PrepIssue } from "@/lib/types";
 import {
   agentUnavailableResult,
@@ -43,7 +45,7 @@ interface SessionPayload {
 }
 
 function loadSession(): SessionPayload | null {
-  if (typeof window === "undefined") return null;
+  if (typeof window === "undefined" || !BROWSER_STORAGE_ALLOWED) return null;
   try {
     const raw = sessionStorage.getItem(SESSION_KEY);
     if (!raw) return null;
@@ -67,7 +69,7 @@ function loadSession(): SessionPayload | null {
 const SESSION_MAX_CELLS = 1_000_000;
 
 function saveSession(datasets: Dataset[], activeId: string | null) {
-  if (typeof window === "undefined") return;
+  if (typeof window === "undefined" || !BROWSER_STORAGE_ALLOWED) return;
   // A very large cohort would block the tab to serialize and could not fit the storage quota anyway.
   const cells = datasets.reduce((n, d) => n + d.rows.length * d.columns.length, 0);
   if (cells > SESSION_MAX_CELLS) {
@@ -330,7 +332,8 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
     void (async () => {
       const session = loadSession();
       // Never blocks start-up for long: null means storage is unavailable, and the app runs session-only.
-      const remembered = await loadRemembered();
+      purgeBrowserData();
+      const remembered = BROWSER_STORAGE_ALLOWED ? await loadRemembered() : null;
       if (cancelled) return;
       const merged = mergeHydrated(session?.datasets ?? [], remembered?.datasets ?? []);
       for (const id of merged.staleRememberedIds) void forgetDataset(id);
@@ -454,6 +457,7 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const setRemember = useCallback((id: string, remember: boolean) => {
+    if (remember && !BROWSER_STORAGE_ALLOWED) return; // a build that keeps nothing in the browser never stores a dataset there
     if (!remember) {
       persisted.current.delete(id);
       void forgetDataset(id);
@@ -585,6 +589,18 @@ export function DatasetProvider({ children }: { children: ReactNode }) {
     const response = await syncDatasetToSqlAgent(activeDataset);
     if (response.confirmation_required) throw new Error("DATA_REVIEW_REQUIRED");
     lastSyncedId.current = activeDataset.id;
+  }, [activeDataset]);
+
+  // The server forgets mounted datasets when it restarts: the sandbox calls mount the active one again and retry.
+  useEffect(() => {
+    if (!activeDataset) return;
+    setSandboxRemount(async () => {
+      lastSyncedId.current = null;
+      const response = await syncDatasetToSqlAgent(activeDataset);
+      if (response.confirmation_required) throw new Error("DATA_REVIEW_REQUIRED");
+      lastSyncedId.current = activeDataset.id;
+    });
+    return () => setSandboxRemount(null);
   }, [activeDataset]);
 
   const ask = useCallback(

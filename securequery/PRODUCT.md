@@ -13,16 +13,16 @@ Clinical researchers and analysts working on a patient cohort (for example ICU d
 SecureQuery is a clinical data workbench. A language-model agent turns a question into read-only SQL, the SQL is validated and run on the mounted cohort, and the result comes back as a table, metric or chart. Success means the analyst gets a correct, inspectable answer without patient rows leaving their data.
 
 ## Positioning
-The model sees the question and the schema, never patient rows. Every answer shows its verified SQL, and generated chart code can be copied or re-run, so results can be audited rather than trusted.
+The model receives the question, relevant schema and dictionary details, and follow-up context; it does not receive raw patient rows directly. Follow-up context can include earlier answer summaries and SQL, which may contain values from previous results. Data answers show their SQL and verification status so results can be audited.
 
 ## Operating Context
-Used at a desk in a research or hospital setting. Datasets are imported per browser session and held in memory by the API; a dataset can optionally be remembered on this device (browser IndexedDB, unencrypted, off by default) with its conversation and pinned questions. Surfaces: analysis workspace, dataset overview and insights, variable dictionary, patient lookup (with a patient-scoped analysis), and a read-only SQL sandbox. Model provider is selectable: Azure OpenAI or a local llama.cpp Gemma 4 E2B.
+Used at a desk in a research or hospital setting. Datasets are imported per browser session and held in memory by the API; a dataset can optionally be remembered on this device (browser IndexedDB, unencrypted, off by default) with its conversation and pinned questions. Surfaces: analysis workspace, dataset overview and insights, variable dictionary, patient lookup (with a patient-scoped analysis), and a read-only SQL sandbox. Azure OpenAI is the only model available in the app; its deployment is configured on the agent API.
 
 ## Capabilities and Constraints
 - Agent SQL is validated and read-only; the sandbox is SELECT-only (UNION/CTE allowed there).
 - Python mode in the SQL Sandbox runs user-written code (allow-listed modules, restricted child process, `SECUREQUERY_PYTHON_SANDBOX` flag; the model is never involved). It is not an OS-level sandbox: use it with synthetic data only until a container or similar jail is added.
-- Patient rows never reach the model; it receives the question and schema only.
-- Synthetic data for local development and the local Gemma model; real patient data uses the approved Azure configuration only.
+- Raw patient rows are not sent directly to the model. Follow-up prompts can include previous questions, answer summaries, and SQL, which may contain values from earlier results.
+- Use synthetic data for local development. The app uses the approved Azure OpenAI deployment configured on the agent API.
 - Charts: bar, line, pie, scatter, area, stacked bar, horizontal bar, heatmap, Kaplan–Meier, forest, rendered with ECharts or Plotly; Python (Plotly/Seaborn) scripts are deterministic templates, not model-written.
 - Stack: Next.js 16, React, Tailwind v4 on the front end; FastAPI and LangGraph on the back end.
 

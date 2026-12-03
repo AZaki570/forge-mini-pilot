@@ -179,7 +179,7 @@ describe("mapAgentResultToAnalysis", () => {
     expect(mapAgentResultToAnalysis(chosen, chosen.question).chartKind).toBe("BAR");
   });
 
-  it("records which chart kind the generated Python draws, even when the shown chart leads with another", () => {
+  it("leads with the data-shape chart kind when the server only inferred the chart", () => {
     const rows = ["2024-01", "2024-02", "2024-03", "2024-04"].map((month, i) => ({ month, admissions: 10 + i }));
     const payload = result({
       data: {
@@ -196,15 +196,10 @@ describe("mapAgentResultToAnalysis", () => {
         x_axis: "month",
         y_axis: "admissions",
         source: "inferred",
-        python_code: "import plotly.graph_objects as go\n",
-        python_code_seaborn: "import seaborn as sns\n",
       },
     });
     const mapped = mapAgentResultToAnalysis(payload, payload.question);
     expect(mapped.chartKind).toBe("LINE");
-    expect(mapped.pythonKind).toBe("BAR");
-    expect(mapped.pythonCode).toContain("plotly");
-    expect(mapped.pythonCodeSeaborn).toContain("seaborn");
   });
 
   it("maps Kaplan–Meier inputs and confidence-band columns", () => {
@@ -384,5 +379,22 @@ describe("several charts from the server", () => {
     const all = [mapped, ...(mapped.chartViews ?? [])];
     expect(all.every((v) => v.compatibleCharts.length === 1)).toBe(true);
     expect((mapped.chartViews ?? []).map((v) => v.chartKind)).toEqual(["BAR", "HORIZONTAL_BAR", "PIE", "LINE"]);
+  });
+});
+
+describe("documentation answers", () => {
+  it("maps the evidence and the docs label", () => {
+    const mapped = mapAgentResultToAnalysis(
+      {
+        status: "success",
+        question: "How is X derived?",
+        answer: { type: "text", title: "From the dataset documentation", summary: "Running sum [1]." },
+        metadata: { cross_check: { status: "not_checked", category: "docs_answer", reason: "r" } },
+        evidence: [{ rank: 1, source_type: "notebook", source_name: "n.ipynb", section: "Vent", columns: "cum", excerpt: "code", cited: true }],
+      } as never,
+      "How is X derived?",
+    );
+    expect(mapped.crossCheck?.category).toBe("docs_answer");
+    expect(mapped.evidence).toEqual([{ rank: 1, sourceType: "notebook", sourceName: "n.ipynb", section: "Vent", columns: "cum", excerpt: "code", cited: true }]);
   });
 });

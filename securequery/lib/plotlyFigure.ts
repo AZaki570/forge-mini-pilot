@@ -100,9 +100,9 @@ function buildKaplanMeierFigure(
       paper_bgcolor: "#ffffff",
       plot_bgcolor: "#ffffff",
       font: { family: CHART_FONT, size: 12, color: CHART_MUTED },
-      margin: { l: 56, r: 24, t: result.chartTitle ? 56 : 28, b: groups.length > 1 ? 96 : 48, pad: 4 },
+      margin: { l: 56, r: 24, t: result.chartTitle ? 56 : 28, b: groups.length > 1 && !legendLayout(groups).side ? 96 : 48, pad: 4 },
       showlegend: groups.length > 1,
-      legend: { orientation: "h", y: -0.34, x: 0.5, xanchor: "center", yanchor: "top" },
+      legend: legendLayout(groups).legend,
       hovermode: "x unified",
       xaxis: {
         title: { text: prettyLabel(result.chartXLabel ?? chartXKey), standoff: 12 },
@@ -187,9 +187,9 @@ function buildForestFigure(result: AnalysisResult): { data: Data[]; layout: Part
       paper_bgcolor: "#ffffff",
       plot_bgcolor: "#ffffff",
       font: { family: CHART_FONT, size: 12, color: CHART_MUTED },
-      margin: { l: 24, r: 24, t: result.chartTitle ? 56 : 28, b: groups.length > 1 ? 96 : 48, pad: 4 },
+      margin: { l: 24, r: 24, t: result.chartTitle ? 56 : 28, b: groups.length > 1 && !legendLayout(groups).side ? 96 : 48, pad: 4 },
       showlegend: groups.length > 1,
-      legend: { orientation: "h", y: -0.34, x: 0.5, xanchor: "center", yanchor: "top" },
+      legend: legendLayout(groups).legend,
       hoverlabel: { bgcolor: "#ffffff", bordercolor: "#e6e4eb", font: { color: CHART_INK, size: 12 } },
       xaxis: {
         title: { text: prettyLabel(result.chartXLabel ?? chartXKey), standoff: 12 },
@@ -229,6 +229,21 @@ function buildForestFigure(result: AnalysisResult): { data: Data[]; layout: Part
 }
 
 /** Map SQL result rows and chart metadata to a Plotly figure. */
+/**
+ * Where the legend goes. A few short names fit in one row under the plot. Many or long names would wrap into a stack
+ * that runs into the axis title and off the bottom of the chart, so they go in a column to the right of the plot,
+ * where Plotly widens the margin to fit them.
+ */
+function legendLayout(names: string[]): { legend: Partial<Layout["legend"]>; side: boolean } {
+  const side = names.length > 4 || names.reduce((total, name) => total + name.length, 0) > 48;
+  return {
+    side,
+    legend: side
+      ? { orientation: "v", x: 1.02, xanchor: "left", y: 1, yanchor: "top" }
+      : { orientation: "h", y: -0.34, x: 0.5, xanchor: "center", yanchor: "top" },
+  };
+}
+
 export function buildPlotlyFigure(
   result: AnalysisResult,
   chartKind: ChartKind,
@@ -322,13 +337,15 @@ export function buildPlotlyFigure(
       hovertemplate: "%{y} · %{x}<br>%{z}<extra></extra>",
     });
   } else if (effectiveChart === "PIE" || effectiveChart === "DONUT") {
+    // The legend already names the slices; with many or long names it sits beside the pie and the slices show only their share.
+    const sliceNames = chartData.map((row) => String(row[chartXKey] ?? ""));
     data.push({
       type: "pie",
       hole: effectiveChart === "DONUT" ? 0.55 : 0,
       labels: chartData.map((row) => String(row[chartXKey] ?? "")),
       values: chartData.map((row) => numericValue(row[chartYKey]) ?? 0),
       marker: { colors: COLORS, line: { color: "#fff", width: 2 } },
-      textinfo: "label+percent",
+      textinfo: legendLayout(sliceNames).side ? "percent" : "label+percent",
       hovertemplate: "%{label}<br>%{value}<extra></extra>",
     });
   } else {
@@ -406,6 +423,14 @@ export function buildPlotlyFigure(
     });
   }
 
+  // The quartile lines get legend entries of their own (a trace with no points, drawn only in the legend).
+  marks.forEach((m) => {
+    data.push({
+      type: "scatter", mode: "lines", x: [null], y: [null], name: m.name, hoverinfo: "skip",
+      line: { color: markColor(m.name), width: 2, dash: "dash" },
+    } as Data);
+  });
+
   const gridColor = CHART_GRID;
   const layout: Partial<Layout> = {
     autosize: true,
@@ -417,9 +442,8 @@ export function buildPlotlyFigure(
     margin: { l: 16, r: 24, t: title ? 56 : 28, b: 16, pad: 4 },
     showlegend:
       effectiveChart !== "HEATMAP" &&
-      effectiveChart !== "SANKEY" &&
-      (groups.length > 1 || effectiveChart === "PIE" || effectiveChart === "DONUT"),
-    legend: { orientation: "h", y: -0.34, x: 0.5, xanchor: "center", yanchor: "top" },
+      effectiveChart !== "SANKEY",
+    legend: legendLayout(effectiveChart === "PIE" || effectiveChart === "DONUT" ? xValues.map((v) => String(v ?? "")) : [...groups, ...marks.map((m) => m.name)]).legend,
     hoverlabel: { bgcolor: "#ffffff", bordercolor: "#e6e4eb", font: { color: CHART_INK, size: 12 } },
     hovermode: effectiveChart === "SCATTER" ? "closest" : "x unified",
     barmode: isStacked ? "stack" : "group",

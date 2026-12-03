@@ -12,7 +12,6 @@ import { allCombos, chartChoices, columnKinds, customView, swapColumns, defaultC
 import { tabNames } from "@/lib/chartTabs";
 import { CodeBlock, ThemePicker } from "@/components/CodeBlock";
 import { surfaceStyle, useCodeTheme } from "@/lib/codeThemes";
-import { PythonCodePanel, type PythonSnippet } from "@/components/PythonCodePanel";
 import { NoDatasetPlaceholder } from "@/components/NoDatasetPlaceholder";
 import { CHART_LABELS } from "@/lib/chartLabels";
 import { pickChartKind, SUGGESTED_PROMPTS } from "@/lib/queryEngine";
@@ -25,7 +24,8 @@ import { ArrowDown } from "lucide-react";
 import { ChatComposer } from "@/components/ChatComposer";
 import { RichText } from "@/components/RichText";
 import { AnswerActions } from "@/components/AnswerActions";
-import { CannotVerifyCard, CheckedBadge, GeneralAnswerBadge, RateAnswer, UncheckedBadge } from "@/components/CrossCheckCards";
+import { CannotVerifyCard, CheckedBadge, DocsAnswerBadge, GeneralAnswerBadge, RateAnswer, UncheckedBadge } from "@/components/CrossCheckCards";
+import { EvidencePanel } from "@/components/EvidencePanel";
 import { AnswerParts } from "@/components/AnswerParts";
 import { HowComputed } from "@/components/HowComputed";
 import { SummaryView } from "@/components/SummaryView";
@@ -38,7 +38,7 @@ import type {
   ChartViewSpec,
 } from "@/lib/types";
 
-type InspectorTab = "chart" | "table" | "sql" | "python" | "method";
+type InspectorTab = "chart" | "table" | "sql" | "method" | "evidence";
 
 export function AnalysisWorkspaceView() {
   const {
@@ -98,8 +98,11 @@ export function AnalysisWorkspaceView() {
   }, []);
 
   // A general answer (no SQL, nothing to verify) never takes over the inspector: it keeps showing the last answer
-  // that has a query, and the thread keeps pointing at that one.
-  const newest = [...thread].reverse().find((m) => !isGeneralAnswer(m)) ?? null;
+  // that has a query, and the thread keeps pointing at that one. A documentation answer does: it has an Evidence tab.
+  // A one-row answer (a median, the quartiles, a count) is read in the chat, so it leaves the chart or table already
+  // in the inspector in place; it takes over only when there is nothing else to show. Clicking it still opens it.
+  const turns = [...thread].reverse().filter(inspectable);
+  const newest = turns.find((m) => !answersInChat(m)) ?? turns[0] ?? null;
   // A new checked answer snaps the inspector back to it (adjust state during render).
   if ((newest?.id ?? null) !== seenNewestId) {
     setSeenNewestId(newest?.id ?? null);
@@ -107,7 +110,7 @@ export function AnalysisWorkspaceView() {
   }
   // The answer shown in the inspector: a chosen earlier turn, else the newest one with a query.
   const latest =
-    (selectedId && thread.find((m) => m.id === selectedId && !isGeneralAnswer(m))) || newest;
+    (selectedId && thread.find((m) => m.id === selectedId && inspectable(m))) || newest;
   const viewingEarlier = latest !== null && latest !== newest;
   const latestId = latest?.id ?? null;
   useEffect(() => {
@@ -134,10 +137,6 @@ export function AnalysisWorkspaceView() {
               chartYLabel: latest.chartYLabel,
               chartTitle: latest.chartTitle,
               chartDescription: latest.chartDescription,
-              pythonCode: latest.pythonCode,
-              pythonCodeSeaborn: latest.pythonCodeSeaborn,
-              pythonKind: latest.pythonKind,
-              presentationSpec: latest.presentationSpec,
             },
           ]
         : [];
@@ -199,28 +198,6 @@ export function AnalysisWorkspaceView() {
   const activePanel = Math.min(panelTab, Math.max(0, chartPanels.length - 1));
   const shownPanels = tabbed ? [activePanel] : chartPanels.map((_, i) => i);
 
-  const pythonSnippets: PythonSnippet[] = chartPanels.flatMap((panel, index) => {
-    // Code arrives with the answer, or (the usual case) is built by the server when the Python tab asks for it.
-    const hasCode = Boolean(panel.pythonCode || panel.pythonCodeSeaborn) && Boolean(panel.pythonKind);
-    if (!hasCode && !panel.presentationSpec) return [];
-    const shown =
-      panelChartKinds[index] !== undefined && panel.compatibleCharts.includes(panelChartKinds[index]!)
-        ? panelChartKinds[index]!
-        : chartPanels.length === 1
-          ? (chartKind ?? panel.chartKind)
-          : panel.chartKind;
-    return [
-      {
-        title: chartPanels.length > 1 ? (panel.chartTitle ?? "") : "",
-        plotly: panel.pythonCode ?? null,
-        seaborn: panel.pythonCodeSeaborn ?? null,
-        spec: panel.presentationSpec ?? null,
-        drawsKind: hasCode ? panel.pythonKind! : null,
-        shownKind: pickChartKind(panel, shown),
-      },
-    ];
-  });
-  // The Python tab only exists for results with code; fall back if the viewed turn has none.
   // A chart that only repeats the table is dropped when the answer arrives, so an answer may have none: then the
   // Chart tab is not offered and the table is what opens.
   const chartAvailable = chartPanels.length > 0 && (latest?.chartData.length ?? 0) > 0;
@@ -228,15 +205,14 @@ export function AnalysisWorkspaceView() {
   const summaryAvailable = !chartAvailable && !!latest && chooseSummaryView(latest.tableColumns, latest.tableRows) !== null;
   const chartTabShown = chartAvailable || summaryAvailable;
   const fallbackTab: InspectorTab = chartTabShown ? "chart" : "table";
-  const activeTab: InspectorTab =
-    (inspectorTab === "python" && pythonSnippets.length === 0) || (inspectorTab === "chart" && !chartTabShown)
-      ? fallbackTab
-      : inspectorTab;
-  const tabs: { id: InspectorTab; label: string }[] = [
+  const showingEvidence = !!latest?.evidence?.length;
+  const activeTab: InspectorTab = showingEvidence
+    ? "evidence"
+    : inspectorTab === "chart" && !chartTabShown ? fallbackTab : inspectorTab;
+  const tabs: { id: InspectorTab; label: string }[] = showingEvidence ? [{ id: "evidence", label: "Evidence" }] : [
     ...(chartTabShown ? [{ id: "chart" as const, label: "Chart" }] : []),
     { id: "table", label: "Data Table" },
     { id: "sql", label: "SQL Query" },
-    ...(pythonSnippets.length > 0 ? [{ id: "python" as const, label: "Python" }] : []),
     { id: "method", label: "Methodology" },
   ];
 
@@ -337,7 +313,7 @@ export function AnalysisWorkspaceView() {
                 onRephrase={editQuestion}
                 active={msg.id === latest?.id}
                 onSelect={
-                  isGeneralAnswer(msg)
+                  !inspectable(msg)
                     ? undefined
                     : () => {
                         setSelectedId(msg.id === newest?.id ? null : msg.id);
@@ -460,6 +436,8 @@ export function AnalysisWorkspaceView() {
             <p className="text-[14px] text-[#6b6875]">
               Run an analysis to inspect charts, SQL, and methodology.
             </p>
+          ) : activeTab === "evidence" && latest.evidence ? (
+            <EvidencePanel items={latest.evidence} />
           ) : activeTab === "chart" ? (
             <div className="flex flex-1 items-stretch justify-center">
               {chartPanels.length > 0 && latest.chartData.length > 0 ? (
@@ -646,13 +624,6 @@ export function AnalysisWorkspaceView() {
                 }
               }}
             />
-          ) : activeTab === "python" ? (
-            <PythonCodePanel
-              key={`${activeDataset?.id}:${latest.id}`}
-              snippets={pythonSnippets}
-              datasetId={activeDataset?.id ?? null}
-              sql={primarySqlFromResult(latest.sql)}
-            />
           ) : (
             <MethodologyPanel result={latest} />
           )}
@@ -764,7 +735,17 @@ const OFFLINE_SUFFIX = " (SQL agent unavailable, local deterministic parser used
 
 /** A general answer comes from the model alone: no SQL, no check, so there is nothing for the inspector to show. */
 function isGeneralAnswer(msg: AnalysisResult): boolean {
-  return msg.crossCheck?.category === "general_answer";
+  return msg.crossCheck?.category === "general_answer" || msg.crossCheck?.category === "docs_answer";
+}
+
+/** A single-row result is fully shown in the chat (as tiles or one value), so it does not replace the open chart. */
+function answersInChat(msg: AnalysisResult): boolean {
+  return !isGeneralAnswer(msg) && msg.tableRows.length <= 1;
+}
+
+/** What the inspector can show: a checked answer, or a documentation answer with its evidence. */
+function inspectable(msg: AnalysisResult): boolean {
+  return !isGeneralAnswer(msg) || !!msg.evidence?.length;
 }
 
 function ChatTurn({
@@ -822,11 +803,12 @@ function ChatTurn({
             {msg.crossCheck?.status === "agreed" ? <CheckedBadge /> : null}
             {msg.crossCheck?.category === "switched_off" ? <UncheckedBadge /> : null}
             {msg.crossCheck?.category === "general_answer" ? <GeneralAnswerBadge /> : null}
+            {msg.crossCheck?.category === "docs_answer" ? <DocsAnswerBadge /> : null}
             <h3 className="mb-1.5 text-[15px] font-semibold leading-snug text-[#1c1a22]">
               {msg.headline}
             </h3>
             {msg.reused ? <ReusedNote reused={msg.reused} onRerun={onRetry} busy={busy} /> : null}
-            {msg.crossCheck?.category === "general_answer" || msg.clarification ? (
+            {isGeneralAnswer(msg) || msg.clarification ? (
               <RichText text={interpretation} className="mb-3" />
             ) : (
               <p className="mb-3 whitespace-pre-line text-[14px] leading-relaxed text-[#3d3a45]">

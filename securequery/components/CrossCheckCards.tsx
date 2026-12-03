@@ -33,6 +33,15 @@ export function GeneralAnswerBadge() {
   );
 }
 
+/** Shown on an answer written from the dataset documentation (notebooks, paper): not from the data, so not checked against it. */
+export function DocsAnswerBadge() {
+  return (
+    <p className="mb-2 inline-flex items-center rounded-full border border-[#c6dcf7] bg-[#eef5fd] px-2.5 py-0.5 text-[12px] font-medium text-[#1f4f8f]">
+      From the dataset documentation · not checked against the data
+    </p>
+  );
+}
+
 type RatingState = "idle" | "sending" | "up" | "down" | "failed";
 
 const RATING_MESSAGE: Record<RatingState, string> = {
