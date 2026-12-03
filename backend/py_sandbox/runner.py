@@ -15,8 +15,7 @@ Layers, outermost first. None of them is an OS-level sandbox.
    ``ctypes``, ``os.*`` and similar events.
 5. Data access: ``patients`` and ``dictionary`` are per-run copies. ``sql()`` is an RPC to this
    process, which runs the same validated read-only DuckDB path as the SQL tab. Plotly figures come
-   back as JSON and are rendered by a second, server-written script (kaleido needs Chrome, which the
-   restricted child cannot start). The figure JSON is checked first (no remote URLs or map tiles).
+   back as JSON, which is checked (no remote URLs or map tiles) and sent to the browser to be drawn there.
 
 What is NOT covered (see securequery/README.md): audit hooks and in-process restrictions are not a
 security boundary. An unknown CPython, pandas, NumPy or Matplotlib trick that reaches native code or
@@ -28,7 +27,6 @@ user) is added around the child.
 """
 from __future__ import annotations
 
-import base64
 import json
 import os
 import pickle
@@ -47,11 +45,37 @@ from typing import Any
 
 from sql_agent.config import logger
 from sql_agent.tools.execution import MAX_RESULT_ROWS, _serialize_value, run_sandbox_sql
-from viz_agent.runner import MAX_PNG_BYTES, RenderError, _execute, _font_cache_dir
 
 from .child import ALL_LAYERS, MAX_FRAME
 from .policy import ALLOWED_MODULES, MAX_SOURCE_BYTES, PROVIDED_NAMES
 from .validator import PythonValidationError, validate
+
+MAX_PNG_BYTES = 8 * 1024 * 1024
+MAX_FIGURE_BYTES = 4 * 1024 * 1024  # a Plotly figure sent to the browser as JSON
+
+
+def _font_cache_dir() -> str:
+    """matplotlib's font cache is slow to build (~20s) and holds nothing sensitive, so keep it between runs."""
+    path = os.path.join(tempfile.gettempdir(), "securequery-mpl-cache")
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    return path
+
+
+def warm_up() -> None:
+    """Build matplotlib's font cache once, in the background, so the first image run isn't ~30s."""
+    try:
+        subprocess.run(
+            [sys.executable, "-I", "-c", "import matplotlib.pyplot, seaborn"],
+            env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": tempfile.gettempdir(),
+                 "MPLCONFIGDIR": _font_cache_dir(), "MPLBACKEND": "Agg", "LANG": "C.UTF-8"},
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=180,
+            start_new_session=True,
+        )
+    except Exception:
+        pass
+
 
 FLAG_ENV = "SECUREQUERY_PYTHON_SANDBOX"
 BACKEND_ROOT = str(Path(__file__).resolve().parents[1])
@@ -285,34 +309,15 @@ def check_plotly_json(text: str) -> None:
             stack.extend(node)
 
 
-def _render_plotly(figure_json: str, workdir: str) -> str:
+def _plotly_figure(figure_json: str) -> dict[str, Any]:
+    """The checked figure as plain data. The browser draws it with Plotly; the server needs no browser engine."""
     check_plotly_json(figure_json)
-    spec_path = os.path.join(workdir, "fig.json")
-    out_path = os.path.join(workdir, "fig.png")
-    with open(spec_path, "w", encoding="utf-8") as fh:
-        fh.write(figure_json)
-    script = (
-        "import plotly.io as pio\n"
-        f"fig = pio.from_json(open({spec_path!r}, encoding='utf-8').read())\n"
-        "w = min(int(fig.layout.width or 900), 2400)\n"
-        "h = min(int(fig.layout.height or 540), 2400)\n"
-        f"fig.write_image({out_path!r}, format='png', width=w, height=h)\n"
-    )
-    last: RenderError | None = None
-    for _attempt in range(6):  # kaleido's first page load fails intermittently ("kaleido_scopes is not defined")
-        try:
-            png = _execute(script, workdir, out_path)
-            break
-        except RenderError as exc:
-            last = exc
-            if exc.status == 504:
-                break
-            time.sleep(0.7)
-    else:
-        png = b""
-    if not png:
-        raise _Failed(str(last) if last else "The figure could not be rendered.")
-    return "data:image/png;base64," + base64.b64encode(png).decode("ascii")
+    if len(figure_json) > MAX_FIGURE_BYTES:
+        raise _Failed("The figure is too large.")
+    spec = json.loads(figure_json)
+    if not isinstance(spec, dict):
+        raise _Failed("The figure could not be read.")
+    return {"data": spec.get("data") or [], "layout": spec.get("layout") or {}}
 
 
 # ------------------------------------------------------------------------------------ entry point
@@ -331,6 +336,7 @@ def _finish(message: dict, workdir: str, limits: dict) -> dict:
         "truncated": False,
         "columns_truncated": False,
         "image": None,
+        "figure": None,
         "image_error": None,
     }
     table = message.get("table")
@@ -352,7 +358,7 @@ def _finish(message: dict, workdir: str, limits: dict) -> dict:
                 out["image"] = "data:image/png;base64," + message["png_b64"]
         elif isinstance(message.get("plotly"), str):
             try:
-                out["image"] = _render_plotly(message["plotly"], workdir)
+                out["figure"] = _plotly_figure(message["plotly"])
             except _Failed as exc:
                 out["image_error"] = exc.message
     return out
@@ -379,7 +385,7 @@ def run_python(
         return {
             "status": "error", "stage": stage, "error": message, "line": line, "stdout": "",
             "stdout_truncated": False, "columns": [], "rows": [], "row_count": 0, "total_rows": 0,
-            "truncated": False, "columns_truncated": False, "image": None, "image_error": None,
+            "truncated": False, "columns_truncated": False, "image": None, "figure": None, "image_error": None,
             "elapsed_ms": round((time.monotonic() - started) * 1000),
         }  # fmt: skip
 

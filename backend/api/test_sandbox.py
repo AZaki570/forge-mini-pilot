@@ -111,127 +111,6 @@ def test_runaway_query_is_interrupted(monkeypatch):
     assert "stopped" in r.error.lower()
 
 
-def test_visualization_scripts_use_the_mounted_cohort_file(monkeypatch):
-    from sql_agent.result_builder import build_success_final_result
-
-    monkeypatch.setattr(main, "create_visualization_agent", lambda **_: (_ for _ in ()).throw(RuntimeError("no model")))
-    mounted = MountedDataset(
-        pd.DataFrame({"sex": ["F", "M"]}), pd.DataFrame(), {}, cohort_file_name="my cohort.csv", fix_steps=[{"action": "set_missing", "column": "sex", "detail": {"values": ["?"]}}]
-    )
-    sql = "SELECT sex, COUNT(*) AS n FROM patients GROUP BY sex ORDER BY sex"
-    result = build_success_final_result(
-        question="q",
-        sql=sql,
-        tables_used=["patients"],
-        execution={
-            "status": "success",
-            "columns": ["sex", "n"],
-            "rows": [{"sex": "F", "n": 1}, {"sex": "M", "n": 1}],
-            "row_count": 2,
-            "truncated": False,
-        },
-        generation={"answer_title": "T"},
-    )
-    out = main._run_visualization_agent(result, mounted)
-    chart = out.presentations[0]
-    # The response leaves the scripts out; they are built when the Python tab asks for them.
-    assert chart.code_on_demand and chart.python_code is None
-    from api.main import VizCodeRequest, viz_code
-
-    monkeypatch.setitem(main._datasets, "viz", mounted)
-    built = viz_code(VizCodeRequest(dataset_id="viz", sql=sql, presentation=chart.model_dump(mode="json")))
-    assert "COHORT_PATH = 'my cohort.csv'" in built.python_code
-    assert "1 data fix(es) you approved" in built.python_code_seaborn
-
-
-def test_generated_script_reproduces_the_app_result_after_mount_fixes(tmp_path, monkeypatch):
-    """Padded header, a sentinel and a case-variant value, fixed on import: the script must agree."""
-    pytest.importorskip("plotly")
-    from api.main import MountRequest, mount_dataset
-    from sql_agent.result_builder import build_success_final_result
-    from sql_agent.tools.execution import run_sandbox_sql
-    from viz_agent import visualize_result
-    from viz_agent.test.helpers import FakeVizAgent
-
-    raw = "patient_id, age ,grp\n" + "".join(
-        f"P{i},{999 if i == 3 else 40 + i},{'a' if i % 3 == 0 else ('A' if i % 3 == 1 else 'B')}\n" for i in range(12)
-    )
-    raw = raw.replace(" age ", " age")  # padded header, as exported by some tools
-    dictionary = (
-        "variable,level,type,units_or_values,description\n"
-        "patient_id,patient,categorical,id,Patient\n"
-        "age,patient,integer,0-120,Age\n"
-        "grp,patient,categorical,A;B,Group\n"
-    )
-    (tmp_path / "raw cohort.csv").write_text(raw)
-    first = mount_dataset(MountRequest(dataset_id="fx", cohort_file_name="raw cohort.csv", cohort_csv=raw, dictionary_csv=dictionary))
-    assert first.confirmation_required
-    ids = [i.id for i in first.issues]
-    assert any(":rename:" in i for i in ids) and any(":sentinel" in i for i in ids)
-    mount_dataset(
-        MountRequest(
-            dataset_id="fx",
-            cohort_file_name="raw cohort.csv",
-            cohort_csv=raw,
-            dictionary_csv=dictionary,
-            confirm_issues=True,
-            accepted_issue_ids=ids,
-        )
-    )
-    mounted = main._datasets.pop("fx")
-    assert mounted.fix_steps
-
-    sql = "SELECT grp, COUNT(*) AS n, AVG(age) AS mean_age FROM patients GROUP BY grp ORDER BY grp"
-    app = run_sandbox_sql(mounted.frame, mounted.dictionary, sql)
-    assert app["status"] == "success", app
-    result = build_success_final_result(
-        question="q", sql=sql, tables_used=["patients"], execution=app, generation={"answer_title": "T"}
-    )
-    out = visualize_result(
-        FakeVizAgent([{"type": "bar", "x_axis": "grp", "y_axis": "n"}]),
-        result,
-        cohort_file=mounted.cohort_file_name,
-        fix_steps=mounted.fix_steps,
-    )
-    code = out.presentations[0].python_code
-    import os
-
-    old = os.getcwd()
-    os.chdir(tmp_path)
-    try:
-        ns: dict = {"__name__": "generated"}
-        import plotly.graph_objects as go
-
-        original = go.Figure.show
-        go.Figure.show = lambda self, *a, **k: None
-        try:
-            exec(compile(code, "<generated>", "exec"), ns)
-        finally:
-            go.Figure.show = original
-    finally:
-        os.chdir(old)
-    got = ns["df"].to_dict(orient="records")
-    assert got == app["rows"]
-
-
-def test_viz_run_endpoint_returns_png_and_maps_errors():
-    pytest.importorskip("seaborn")
-    import base64
-
-    from api.main import VizRunRequest, viz_run
-
-    spec = {"type": "bar", "x_axis": "sex", "y_axis": "n"}
-    sql = "SELECT sex, COUNT(*) AS n FROM patients GROUP BY sex"
-    ok = viz_run(VizRunRequest(dataset_id="sbx", library="seaborn", sql=sql, presentation=spec))
-    assert base64.b64decode(ok.image_base64).startswith(b"\x89PNG")
-    with pytest.raises(HTTPException) as bad:
-        viz_run(VizRunRequest(dataset_id="sbx", library="seaborn", sql="DROP TABLE patients", presentation=spec))
-    assert bad.value.status_code == 422
-    with pytest.raises(HTTPException) as missing:
-        viz_run(VizRunRequest(dataset_id="nope", library="seaborn", sql=sql, presentation=spec))
-    assert missing.value.status_code == 404
-
-
 # ---- Patient-scoped queries: the server filters the frame, the model never gets the ID ----
 
 
@@ -293,17 +172,6 @@ def test_scoped_query_sees_only_that_patients_rows(monkeypatch):
     assert len(main._datasets["sbx"].frame) == 5  # the mounted cohort is untouched
 
 
-def test_scoped_results_carry_no_python_code_and_no_model_profile(monkeypatch):
-    _cohort(monkeypatch)
-    created = []
-    monkeypatch.setattr(main, "create_visualization_agent", lambda **kw: created.append(kw) or object())
-    out = _ask({"column": "patient_id", "id": "P2"})
-    assert not created  # no data profile is ever built for the viz model
-    for p in [out.result.presentation, *out.result.presentations]:
-        if p is not None:
-            assert p.python_code is None and p.python_code_seaborn is None
-
-
 def test_scope_errors(monkeypatch):
     _cohort(monkeypatch)
     with pytest.raises(HTTPException) as unknown_id:
@@ -329,26 +197,6 @@ def test_response_echoes_the_scope_it_applied(monkeypatch):
     assert echoed is not None and (echoed.column, echoed.id) == ("patient_id", "P1")
 
 
-def test_viz_code_follows_the_requested_chart_type():
-    from api.main import VizCodeRequest, viz_code
-
-    sql = "SELECT sex, COUNT(*) AS n FROM patients GROUP BY sex ORDER BY sex"
-    spec = {"type": "bar", "x_axis": "sex", "y_axis": "n"}
-    bar = viz_code(VizCodeRequest(dataset_id="sbx", sql=sql, presentation=spec))
-    pie = viz_code(VizCodeRequest(dataset_id="sbx", sql=sql, presentation={**spec, "type": "pie"}))
-    horizontal = viz_code(VizCodeRequest(dataset_id="sbx", sql=sql, presentation={**spec, "type": "horizontal_bar"}))
-    assert "fig.add_bar(" in bar.python_code and "add_pie" not in bar.python_code
-    assert "fig.add_pie(" in pie.python_code and "ax.pie(" in pie.python_code_seaborn
-    assert 'orientation="h"' in horizontal.python_code
-    assert len({bar.python_code, pie.python_code, horizontal.python_code}) == 3
-    with pytest.raises(HTTPException) as bad:  # heatmap needs a second dimension this result lacks
-        viz_code(VizCodeRequest(dataset_id="sbx", sql=sql, presentation={**spec, "type": "heatmap"}))
-    assert bad.value.status_code == 422
-    with pytest.raises(HTTPException) as missing:
-        viz_code(VizCodeRequest(dataset_id="nope", sql=sql, presentation=spec))
-    assert missing.value.status_code == 404
-
-
 def test_id_text_matches_float_typed_ids():
     import pandas as pd
     from api.main import _id_text
@@ -357,8 +205,3 @@ def test_id_text_matches_float_typed_ids():
     assert list(_id_text(pd.Series([" a ", "b"]))) == ["a", "b"]
 
 
-def test_explain_failure_handles_empty_module_name():
-    from viz_agent.runner import _explain_failure
-
-    assert "missing" in _explain_failure("ModuleNotFoundError: No module named")
-    assert "plotly" in _explain_failure("ModuleNotFoundError: No module named 'plotly'")

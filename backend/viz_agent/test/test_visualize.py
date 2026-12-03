@@ -193,7 +193,6 @@ def test_a_small_table_still_gets_four_different_charts_of_real_types():
     final = charted(["sex", "count"], [{"sex": "Female", "count": 8}, {"sex": "Male", "count": 6}], [])
     kinds = [p.type for p in final.presentations]
     assert len(kinds) == 4 and len(set(kinds)) == 4 and all(k != "table" for k in kinds)
-    assert all(p.python_code for p in final.presentations)
 
 
 def test_a_small_multi_measure_table_gets_four_charts_of_different_types_and_no_line_across_unordered_groups():
@@ -231,7 +230,6 @@ def test_a_one_row_table_with_several_measures_is_charted_as_one_bar_per_measure
     assert [r["value"] for r in long.rows] == [8, 18, 10]
     assert final.data.row_count == 1  # the answer table is untouched
     assert all(p.x_axis == "measure" and p.y_axis == "value" for p in final.presentations) and len(final.presentations) == 4
-    assert all("df.melt" in (p.python_code or "") or "pd.DataFrame" in (p.python_code or "") for p in final.presentations)
 
 
 def test_a_table_that_already_has_a_row_per_group_is_not_reshaped():

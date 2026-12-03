@@ -23,6 +23,8 @@ logger = logging.getLogger("securequery")
 
 # Bump this whenever a change can alter an answer (new rewrite, guard, form rule, prompt): old stored answers then
 # stop matching. Clearing the store (delete the sqlite file) has the same effect.
+from .state_dir import state_path
+
 PIPELINE_VERSION = "2"  # 2: four charts per table answer, strict scope, dictionary-first rules
 
 # Settings that change what the pipeline answers; they are part of the key.
@@ -30,7 +32,7 @@ _ANSWER_SETTINGS = (
     "SECUREQUERY_SPEC", "SECUREQUERY_CHECKER_SPEC", "SECUREQUERY_SPEC_DAY", "SECUREQUERY_CHECKER",
     "SECUREQUERY_CHECKER_REVIEW",
 )
-_DEFAULT_PATH = Path(__file__).resolve().parents[1] / "answer_store.sqlite"
+_DEFAULT_PATH = state_path("answer_store.sqlite")
 _lock = threading.Lock()
 _ready: set[str] = set()
 

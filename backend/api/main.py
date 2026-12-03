@@ -1,7 +1,6 @@
 """FastAPI adapter between SecureQuery and the existing SQL agent."""
 from __future__ import annotations
 
-import base64
 import csv
 import inspect
 import json
@@ -16,7 +15,6 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from io import StringIO
-from pathlib import Path
 from typing import Any, Literal
 
 import duckdb
@@ -35,6 +33,7 @@ from sql_agent.agent import (
     set_active_model_provider,
 )
 from core import answer_store, call_budget
+from core.state_dir import state_path
 from sql_agent import examples
 from sql_agent.config import logger, new_request_tag, request_tag, use_request_tag
 from sql_agent.result_builder import build_error_final_result
@@ -45,7 +44,7 @@ from core.dictionary_import import match_columns, stated_level, stated_type, uns
 from sql_agent.tools.execution import MAX_RESULT_ROWS, run_sandbox_sql
 from py_sandbox.runner import PythonBusy, python_sandbox_enabled, run_python, sandbox_info
 from viz_agent import create_visualization_agent, visualize_result
-from viz_agent.runner import RenderError, chart_scripts, render_chart_png, warm_up
+from py_sandbox.runner import warm_up
 from forge.agents import make_checker
 from verification.checker_llm import checker_llm
 from verification import demo
@@ -203,6 +202,7 @@ class PythonRunResponse(BaseModel):
     truncated: bool = False
     columns_truncated: bool = False
     image: str | None = None
+    figure: dict[str, Any] | None = None  # a checked Plotly figure (data, layout) for the browser to draw
     image_error: str | None = None
     elapsed_ms: int = 0
 
@@ -224,31 +224,6 @@ class PythonInfoResponse(BaseModel):
     allowed_modules: list[str]
     provided_names: list[str]
     limits: PythonInfoLimits
-
-
-class VizRunRequest(BaseModel):
-    """A SQL query and chart settings to draw as a picture with plotly or seaborn."""
-    dataset_id: str = Field(min_length=1, max_length=128)
-    library: Literal["plotly", "seaborn"]
-    sql: str = Field(min_length=1, max_length=20_000)
-    presentation: dict[str, Any]
-
-
-class VizCodeRequest(BaseModel):
-    """A SQL query and chart settings; the reply is the Python chart code for them."""
-    dataset_id: str = Field(min_length=1, max_length=128)
-    sql: str = Field(min_length=1, max_length=20_000)
-    presentation: dict[str, Any]
-
-
-class VizCodeResponse(BaseModel):
-    python_code: str | None = None
-    python_code_seaborn: str | None = None
-
-
-class VizRunResponse(BaseModel):
-    image_base64: str
-    media_type: Literal["image/png"] = "image/png"
 
 
 class SchemaColumn(BaseModel):
@@ -286,6 +261,10 @@ class MountedDataset:
 async def _lifespan(_app: FastAPI):
     # Build the chart renderer's font cache in the background so the first Run is fast.
     threading.Thread(target=warm_up, daemon=True).start()
+    # Load the documentation index and its embedding model in the background too (a no-op when it is not installed).
+    from rag import service as rag_service
+
+    threading.Thread(target=rag_service.warm_up, name="rag-warm-up", daemon=True).start()
     yield
 
 
@@ -449,7 +428,7 @@ def _parse_dataset(request: MountRequest) -> MountedDataset:
     )
 
 
-def _find_dataset(request: QueryRequest | SandboxRunRequest | PythonRunRequest | VizRunRequest | VizCodeRequest | str) -> MountedDataset:
+def _find_dataset(request: QueryRequest | SandboxRunRequest | PythonRunRequest | str) -> MountedDataset:
     dataset_id = request if isinstance(request, str) else request.dataset_id
     if not DATASET_ID.fullmatch(dataset_id):
         raise HTTPException(status_code=422, detail="dataset_id contains unsupported characters")
@@ -590,14 +569,27 @@ def _general_answer_if_not_a_data_question(request: QueryRequest, mounted: Mount
     dictionary and the conversation, without SQL, and labelled as not checked. None means: run the normal pipeline."""
     from question.general_answer import (answer_general, answer_general_part, classify_with_model, dictionary_text,
                                          general_result, route_question)
+    from question.general_answer import docs_result
     from core.shared_context import format_conversation
 
     try:
         history = [t.model_dump() for t in request.conversation_history]
         call = _general_model_call(model_provider)
+        from rag import service as rag_service
+
+        docs_ready = rag_service.available()
         decision = route_question(request.question, bool(history))
+        if decision == "docs" and not docs_ready:
+            decision = "ask"  # no documentation index here: the question goes the ordinary way
         if decision == "ask":
-            decision = classify_with_model(request.question, call)
+            decision = classify_with_model(request.question, call, docs=docs_ready)
+        if decision == "docs":
+            if on_status:
+                on_status("Looking this up in the dataset documentation…")
+            found = rag_service.answer(request.question, call)
+            if found is not None:
+                return docs_result(request.question, *found)
+            return None  # nothing relevant in the documentation: the data pipeline tries it
         if decision == "both":
             # A data part and a part that needs no data ("if X is true, then explain Y"): the pipeline answers the data
             # part; the no-data part is written now and added to the verified answer afterwards.
@@ -852,15 +844,7 @@ def _run_visualization_agent(
         logger.exception("VIZ AGENT UNAVAILABLE | using data-based chart inference")
         agent = None
     try:
-        return visualize_result(
-            agent,
-            result,
-            cohort_file=mounted.cohort_file_name if mounted else None,
-            fix_steps=mounted.fix_steps if mounted else None,
-            # The script and the Run endpoint use the whole cohort, so they would not match a scoped answer.
-            with_code=not scoped,
-            code_on_demand=True,
-        )
+        return visualize_result(agent, result)
     except Exception:
         logger.exception("VIZ FAILED | returning the table")
         return result
@@ -962,7 +946,7 @@ def _event(event_type: str, **payload: Any) -> str:
 
 
 # Reports stay on the backend's own disk (inside Azure for real data). No result rows are stored.
-DATA_TEAM_REPORTS = Path(__file__).resolve().parents[1] / "data_team_reports.jsonl"
+DATA_TEAM_REPORTS = state_path("data_team_reports.jsonl")
 _reports_lock = threading.Lock()
 
 
@@ -1169,41 +1153,6 @@ def dataset_schema(dataset_id: str) -> SchemaResponse:
         row_count=len(mounted.frame),
         columns=columns,
     )
-
-
-@app.post("/v1/viz/code", response_model=VizCodeResponse)
-def viz_code(request: VizCodeRequest) -> VizCodeResponse:
-    """Scripts for a chart type the user switched to. The server re-validates the SQL and the chart."""
-    mounted = _find_dataset(request)
-    try:
-        scripts = chart_scripts(
-            frame=mounted.frame,
-            dictionary=mounted.dictionary,
-            sql=request.sql,
-            presentation=request.presentation,
-            cohort_file=mounted.cohort_file_name,
-            fix_steps=mounted.fix_steps,
-        )
-    except RenderError as exc:
-        raise HTTPException(status_code=exc.status, detail=str(exc)) from None
-    return VizCodeResponse(python_code=scripts["plotly"], python_code_seaborn=scripts["seaborn"])
-
-
-@app.post("/v1/viz/run", response_model=VizRunResponse)
-def viz_run(request: VizRunRequest) -> VizRunResponse:
-    """Render a chart to PNG. The server rebuilds and runs the script itself; no client code is executed."""
-    mounted = _find_dataset(request)
-    try:
-        png = render_chart_png(
-            frame=mounted.frame,
-            dictionary=mounted.dictionary,
-            sql=request.sql,
-            presentation=request.presentation,
-            library=request.library,
-        )
-    except RenderError as exc:
-        raise HTTPException(status_code=exc.status, detail=str(exc)) from None
-    return VizRunResponse(image_base64=base64.b64encode(png).decode("ascii"))
 
 
 @app.post("/v1/sql/run", response_model=SandboxRunResponse)

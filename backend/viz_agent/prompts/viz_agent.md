@@ -12,7 +12,7 @@ Your job: choose the best way to chart that result and return it as `presentatio
 - `horizontal_bar`: ranked results or long labels (more than about 8 categories, or labels over about 14 characters).
 - `stacked_bar`: composition of an additive measure (counts, totals) within groups. Not for averages, rates or medians.
 - `heatmap`: one measure across two categorical dimensions (needs `color_series`, at most 8 values per dimension).
-- `histogram`: the distribution of one number, given as five or more bins in order (an age band or value in `x_axis`, how many fall in it in `y_axis`, no `color_series`). The app marks the quartiles.
+- `histogram`: the distribution of one number, given as five or more bins in order (an age band or value in `x_axis`, how many fall in it in `y_axis`, no `color_series`). Every histogram must show Q1, the median and Q3 marked on the graph (the app draws them from the bins and lists them in a legend); never propose a histogram for a result where they cannot be read from the bins, and describe them in the `description`.
 - `sankey`: flow of an additive measure (counts, totals) from one category (`x_axis`, the source) to another (`color_series`, the target), for example admission source to discharge location. Needs positive values and at most 40 values across both categories.
 - `scatter`: two numeric measures against each other, many points.
 - `pie`: part-of-whole for 2 to 6 categories whose values sum to a whole. No `color_series`.
@@ -21,6 +21,8 @@ Your job: choose the best way to chart that result and return it as `presentatio
 - `table`: when no chart helps.
 
 ## Rules
+
+- Every chart must have a legend that says what each colour, line or mark stands for (the series, the groups, and for a histogram the Q1, median and Q3 lines). Give each chart `x_label`, `y_label` and series names a reader can understand so the legend reads clearly. Never propose a chart whose marks cannot be told apart.
 
 - `x_axis`, `y_axis`, `color_series`, `lower_bound`, `upper_bound` must be column keys from the profile. Never invent columns.
 - `y_axis` is a numeric column. Do not chart identifiers.

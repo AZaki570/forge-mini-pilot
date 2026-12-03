@@ -9,7 +9,9 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-DEFAULT_QUESTION_LOG = Path(__file__).resolve().parents[1] / "question_log.jsonl"
+from core.state_dir import state_path
+
+DEFAULT_QUESTION_LOG = state_path("question_log.jsonl")
 # SECUREQUERY_QUESTION_LOG points a test or scratch server at its own file, so it never touches the real history.
 QUESTION_LOG = Path(os.environ["SECUREQUERY_QUESTION_LOG"]).expanduser() if os.environ.get("SECUREQUERY_QUESTION_LOG", "").strip() else DEFAULT_QUESTION_LOG
 

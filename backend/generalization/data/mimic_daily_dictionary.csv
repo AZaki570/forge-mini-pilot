@@ -1,0 +1,44 @@
+variable,level,type,units_or_values,description
+SUBJECT_ID,static,int,,Patient identifier.
+stay_id,stay,int,,ICU stay identifier.
+anchor_age,static,int,years,Patient age at the anchor year.
+gender,static,category,M; F,Patient gender.
+race,static,category,,
+bmi,static,float,kg/m2,
+charlson_score,static,int,0-10,Charlson comorbidity index.
+dx_group,stay,category,,Primary diagnosis group of the stay.
+admission_location,stay,category,,Where the patient was admitted from.
+sofa_admit,stay,int,0-20,SOFA score on ICU admission.
+intime,stay,date,,Time the patient entered the ICU.
+los_icu,stay,int,days,Length of the ICU stay in days.
+los_hospital,stay,int,days,
+discharge_location,stay,category,,Where the patient went after the hospital stay.
+Hospital_Expire_Flag,stay,binary flag,0/1,1 if the patient died during the hospital stay.
+icu_day_num,daily,int,,Day of the ICU stay (1 = first day).
+charttime,daily,date,,
+vent_flag,daily,binary flag,0/1,Invasive ventilation on that day.
+vaso_flag,daily,binary flag,0/1,Any vasopressor on that day.
+temp_max,daily,float,degrees F,Highest temperature of the day.
+temp_min,daily,float,degrees F,Lowest temperature of the day.
+hr_max,daily,int,bpm,Highest heart rate.
+rr_max,daily,int,/min,Highest respiratory rate.
+spo2_min,daily,float,fraction 0-1,"Lowest oxygen saturation (a fraction, not a percent)."
+sbp_min,daily,int,mmHg,
+MAP_min,daily,int,mmHg,Lowest mean arterial pressure.
+gcs_min,daily,int,3-15,Lowest Glasgow Coma Scale.
+urine_output_l,daily,float,litres,Urine output of the day in litres.
+fio2_max,daily,int,%,
+pf_ratio_min,daily,float,,PaO2/FiO2 ratio (lowest).
+wbc_max,daily,float,K/uL,
+platelet_min,daily,float,K/uL,Lowest platelet count.
+hemoglobin_min,daily,float,g/dL,
+sodium_min,daily,float,mEq/L,
+potassium_max,daily,float,mEq/L,
+bicarbonate_min,daily,float,mEq/L,Lowest bicarbonate.
+bun_max,daily,float,mg/dL,
+Creatinine_Max,daily,float,mg/dL,Highest creatinine of the day.
+bilirubin_total_max,daily,float,mg/dL,Highest total bilirubin.
+lactate_max,daily,float,mmol/L,Highest lactate.
+glucose_max,daily,float,mg/dL,
+first_careunit,stay,category,,First ICU care unit of the stay.
+hadm_id,stay,int,,Hospital admission identifier.

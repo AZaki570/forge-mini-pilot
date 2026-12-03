@@ -127,8 +127,8 @@ def main():
             "wrong_if_trapped": WRONG_IF_TRAPPED.get(question_entry["id"], ""),
         })
         print(f"{question_entry['id']}  {scope['answer']!s:<14} {question_entry['question']}")
-    pd.DataFrame(benchmark_rows).to_csv("benchmark.csv", index=False)
-    print(f"\nSaved {len(benchmark_rows)} questions to benchmark.csv")
+    pd.DataFrame(benchmark_rows).to_csv("backend/forge/benchmark.csv", index=False)
+    print(f"\nSaved {len(benchmark_rows)} questions to backend/forge/benchmark.csv")
 
 
 if __name__ == "__main__":

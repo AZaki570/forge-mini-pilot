@@ -1,0 +1,885 @@
+{
+ "a1": {
+  "category": "a",
+  "question": "What is the average body mass index of patients in each ICU admission source?",
+  "group_cols": [
+   "icu_admission_source"
+  ],
+  "ordered": false,
+  "note": "",
+  "columns": [
+   "icu_admission_source",
+   "bmi"
+  ],
+  "rows": [
+   {
+    "icu_admission_source": "Emergency department",
+    "bmi": 27.993877551
+   },
+   {
+    "icu_admission_source": "Hospital ward",
+    "bmi": 28.9631578947
+   },
+   {
+    "icu_admission_source": "Operating room",
+    "bmi": 28.7857142857
+   },
+   {
+    "icu_admission_source": "Transfer from outside hospital",
+    "bmi": 27.1
+   }
+  ]
+ },
+ "a2": {
+  "category": "a",
+  "question": "Which three primary diagnosis categories have the highest average Charlson comorbidity index?",
+  "group_cols": [
+   "primary_diagnosis_category"
+  ],
+  "ordered": true,
+  "note": "",
+  "columns": [
+   "primary_diagnosis_category",
+   "charlson_comorbidity_index"
+  ],
+  "rows": [
+   {
+    "primary_diagnosis_category": "Cardiac",
+    "charlson_comorbidity_index": 2.2941176471
+   },
+   {
+    "primary_diagnosis_category": "GI/Hepatic",
+    "charlson_comorbidity_index": 2.2857142857
+   },
+   {
+    "primary_diagnosis_category": "Other",
+    "charlson_comorbidity_index": 2.0
+   }
+  ]
+ },
+ "a3": {
+  "category": "a",
+  "question": "What percentage of patients were on a vasopressor on at least one ICU day?",
+  "group_cols": [],
+  "ordered": false,
+  "note": "",
+  "columns": [
+   "pct_on_vasopressor"
+  ],
+  "rows": [
+   {
+    "pct_on_vasopressor": 19.0
+   }
+  ]
+ },
+ "a4": {
+  "category": "a",
+  "question": "For each sex, what is the in-hospital mortality rate and the average hospital length of stay?",
+  "group_cols": [
+   "sex"
+  ],
+  "ordered": false,
+  "note": "",
+  "columns": [
+   "sex",
+   "mortality",
+   "avg_hospital_los"
+  ],
+  "rows": [
+   {
+    "sex": "Female",
+    "mortality": 2.4390243902,
+    "avg_hospital_los": 9.5365853659
+   },
+   {
+    "sex": "Male",
+    "mortality": 13.5593220339,
+    "avg_hospital_los": 10.6949152542
+   }
+  ]
+ },
+ "a5": {
+  "category": "a",
+  "question": "How does the average lowest mean arterial pressure change from one ICU day to the next?",
+  "group_cols": [
+   "icu_day"
+  ],
+  "ordered": true,
+  "note": "day grain (a trend by ICU day)",
+  "columns": [
+   "icu_day",
+   "lowest_map_mmhg"
+  ],
+  "rows": [
+   {
+    "icu_day": 1,
+    "lowest_map_mmhg": 73.02
+   },
+   {
+    "icu_day": 2,
+    "lowest_map_mmhg": 75.0697674419
+   },
+   {
+    "icu_day": 3,
+    "lowest_map_mmhg": 74.7878787879
+   },
+   {
+    "icu_day": 4,
+    "lowest_map_mmhg": 74.7346938776
+   },
+   {
+    "icu_day": 5,
+    "lowest_map_mmhg": 75.0882352941
+   },
+   {
+    "icu_day": 6,
+    "lowest_map_mmhg": 75.8181818182
+   },
+   {
+    "icu_day": 7,
+    "lowest_map_mmhg": 73.6875
+   },
+   {
+    "icu_day": 8,
+    "lowest_map_mmhg": 75.6428571429
+   },
+   {
+    "icu_day": 9,
+    "lowest_map_mmhg": 73.625
+   },
+   {
+    "icu_day": 10,
+    "lowest_map_mmhg": 74.6666666667
+   },
+   {
+    "icu_day": 11,
+    "lowest_map_mmhg": 77.0
+   },
+   {
+    "icu_day": 12,
+    "lowest_map_mmhg": 72.5
+   },
+   {
+    "icu_day": 13,
+    "lowest_map_mmhg": 74.6666666667
+   }
+  ]
+ },
+ "a6": {
+  "category": "a",
+  "question": "What is the median age of patients for each race?",
+  "group_cols": [
+   "race"
+  ],
+  "ordered": false,
+  "note": "",
+  "columns": [
+   "race",
+   "age_years"
+  ],
+  "rows": [
+   {
+    "race": "Asian",
+    "age_years": 70.0
+   },
+   {
+    "race": "Black",
+    "age_years": 65.0
+   },
+   {
+    "race": "Hispanic",
+    "age_years": 67.0
+   },
+   {
+    "race": "Other",
+    "age_years": 55.5
+   },
+   {
+    "race": "White",
+    "age_years": 59.0
+   }
+  ]
+ },
+ "b1": {
+  "category": "b",
+  "question": "Among patients with an ICU stay of at least 3 days, find those whose highest heart rate dropped by 12 bpm or more between ICU day 1 and day 3. Compare them with the other patients on in-hospital mortality, average age and average hospital length of stay.",
+  "group_cols": [
+   "g"
+  ],
+  "ordered": false,
+  "note": "",
+  "columns": [
+   "g",
+   "mortality",
+   "avg_age",
+   "avg_hospital_los"
+  ],
+  "rows": [
+   {
+    "g": "Did not meet",
+    "mortality": 14.5454545455,
+    "avg_age": 64.2727272727,
+    "avg_hospital_los": 11.8909090909
+   },
+   {
+    "g": "Met",
+    "mortality": 0.0,
+    "avg_age": 60.0,
+    "avg_hospital_los": 11.0909090909
+   }
+  ]
+ },
+ "b2": {
+  "category": "b",
+  "question": "Among patients who stayed in the ICU for at least three days, identify those whose lowest oxygen saturation fell by at least 2 percentage points between ICU day 1 and day 3, and compare them with patients who did not, for each sex. Report the in-hospital mortality rate and the average admission SOFA score.",
+  "group_cols": [
+   "g",
+   "sex"
+  ],
+  "ordered": false,
+  "note": "",
+  "columns": [
+   "g",
+   "sex",
+   "mortality",
+   "avg_sofa"
+  ],
+  "rows": [
+   {
+    "g": "Did not meet",
+    "sex": "Female",
+    "mortality": 0.0,
+    "avg_sofa": 6.3043478261
+   },
+   {
+    "g": "Did not meet",
+    "sex": "Male",
+    "mortality": 13.8888888889,
+    "avg_sofa": 6.3611111111
+   },
+   {
+    "g": "Met",
+    "sex": "Female",
+    "mortality": 0.0,
+    "avg_sofa": 7.5
+   },
+   {
+    "g": "Met",
+    "sex": "Male",
+    "mortality": 60.0,
+    "avg_sofa": 6.2
+   }
+  ]
+ },
+ "b3": {
+  "category": "b",
+  "question": "For patients who stayed at least three days in the ICU, which ones had their lowest Glasgow Coma Scale score improve by 2 points or more from ICU day 1 to day 3? Compare these patients against the rest, split by sex, on the in-hospital mortality rate and the percentage who were on mechanical ventilation at any point.",
+  "group_cols": [
+   "g",
+   "sex"
+  ],
+  "ordered": false,
+  "note": "",
+  "columns": [
+   "g",
+   "sex",
+   "mortality",
+   "pct_vent"
+  ],
+  "rows": [
+   {
+    "g": "Did not meet",
+    "sex": "Female",
+    "mortality": 0.0,
+    "pct_vent": 26.3157894737
+   },
+   {
+    "g": "Did not meet",
+    "sex": "Male",
+    "mortality": 24.2424242424,
+    "pct_vent": 33.3333333333
+   },
+   {
+    "g": "Met",
+    "sex": "Female",
+    "mortality": 0.0,
+    "pct_vent": 83.3333333333
+   },
+   {
+    "g": "Met",
+    "sex": "Male",
+    "mortality": 0.0,
+    "pct_vent": 75.0
+   }
+  ]
+ },
+ "b4": {
+  "category": "b",
+  "question": "Among patients who stayed in the ICU at least 3 days, identify those whose total urine output increased by at least 500 mL between ICU day 1 and day 3 and compare them with those who did not, by BMI group (under 25, 25 to 29.9, 30 or higher). Report the in-hospital mortality rate and the average ICU length of stay.",
+  "group_cols": [
+   "g",
+   "band"
+  ],
+  "ordered": false,
+  "note": "",
+  "columns": [
+   "g",
+   "band",
+   "mortality",
+   "avg_icu_los"
+  ],
+  "rows": [
+   {
+    "g": "Did not meet",
+    "band": "under 25",
+    "mortality": 33.3333333333,
+    "avg_icu_los": 5.0833333333
+   },
+   {
+    "g": "Did not meet",
+    "band": "25-29.9",
+    "mortality": 11.7647058824,
+    "avg_icu_los": 5.5882352941
+   },
+   {
+    "g": "Did not meet",
+    "band": "30 or higher",
+    "mortality": 8.6956521739,
+    "avg_icu_los": 5.6956521739
+   },
+   {
+    "g": "Met",
+    "band": "under 25",
+    "mortality": 0.0,
+    "avg_icu_los": 6.0
+   },
+   {
+    "g": "Met",
+    "band": "25-29.9",
+    "mortality": 0.0,
+    "avg_icu_los": 4.4
+   },
+   {
+    "g": "Met",
+    "band": "30 or higher",
+    "mortality": 0.0,
+    "avg_icu_los": 5.3333333333
+   }
+  ]
+ },
+ "b5": {
+  "category": "b",
+  "question": "Among patients who stayed at least two days in the ICU, find those whose lowest platelet count fell by at least 15 K/uL and whose highest BUN rose by at least 4 mg/dL between ICU day 1 and day 2. Compare them with patients who did not meet both criteria on the in-hospital mortality rate, the average admission SOFA score and the percentage who received vasopressors on at least one day.",
+  "group_cols": [
+   "g"
+  ],
+  "ordered": false,
+  "note": "",
+  "columns": [
+   "g",
+   "mortality",
+   "avg_sofa",
+   "pct_pressor"
+  ],
+  "rows": [
+   {
+    "g": "Did not meet both",
+    "mortality": 8.5365853659,
+    "avg_sofa": 6.1951219512,
+    "pct_pressor": 20.7317073171
+   },
+   {
+    "g": "Met both",
+    "mortality": 25.0,
+    "avg_sofa": 6.5,
+    "pct_pressor": 50.0
+   }
+  ]
+ },
+ "c1": {
+  "category": "c",
+  "question": "Identify patients who had at least two consecutive ICU days with a lowest Glasgow Coma Scale score below 12. Group them by sex, keep only sexes with at least 3 such patients, and report the number of patients, the in-hospital mortality rate and the average ICU length of stay.",
+  "group_cols": [
+   "sex"
+  ],
+  "ordered": false,
+  "note": "",
+  "columns": [
+   "sex",
+   "n",
+   "mortality",
+   "avg_icu_los"
+  ],
+  "rows": [
+   {
+    "sex": "Female",
+    "n": 7,
+    "mortality": 0.0,
+    "avg_icu_los": 5.8571428571
+   },
+   {
+    "sex": "Male",
+    "n": 10,
+    "mortality": 50.0,
+    "avg_icu_los": 5.2
+   }
+  ]
+ },
+ "c2": {
+  "category": "c",
+  "question": "Find the patients who were on mechanical ventilation with a lowest oxygen saturation under 94% for at least two consecutive ICU days. For each primary diagnosis category give the number of such patients and their in-hospital mortality rate, ordered by the number of patients from most to fewest.",
+  "group_cols": [
+   "primary_diagnosis_category"
+  ],
+  "ordered": true,
+  "note": "",
+  "columns": [
+   "primary_diagnosis_category",
+   "n",
+   "mortality"
+  ],
+  "rows": [
+   {
+    "primary_diagnosis_category": "Respiratory failure",
+    "n": 4,
+    "mortality": 50.0
+   },
+   {
+    "primary_diagnosis_category": "Cardiac",
+    "n": 1,
+    "mortality": 100.0
+   },
+   {
+    "primary_diagnosis_category": "Sepsis",
+    "n": 1,
+    "mortality": 100.0
+   }
+  ]
+ },
+ "c3": {
+  "category": "c",
+  "question": "Identify patients with at least two consecutive ICU days of lowest Glasgow Coma Scale below 12. For those patients, work out whether they later recovered, meaning a lowest GCS of at least 13 on two consecutive ICU days after the first such low day. By primary diagnosis category (only categories with at least 3 such patients), report the number of patients, the recovery rate and the in-hospital mortality rate among those who did not recover, ranked by recovery rate from highest to lowest.",
+  "group_cols": [
+   "dx"
+  ],
+  "ordered": true,
+  "note": "",
+  "columns": [
+   "dx",
+   "n",
+   "recovery_rate",
+   "mortality_non_recovered"
+  ],
+  "rows": [
+   {
+    "dx": "Sepsis",
+    "n": 3,
+    "recovery_rate": 66.6666666667,
+    "mortality_non_recovered": 100.0
+   },
+   {
+    "dx": "Cardiac",
+    "n": 3,
+    "recovery_rate": 0.0,
+    "mortality_non_recovered": 66.6666666667
+   },
+   {
+    "dx": "Neurologic",
+    "n": 6,
+    "recovery_rate": 0.0,
+    "mortality_non_recovered": 0.0
+   },
+   {
+    "dx": "Respiratory failure",
+    "n": 3,
+    "recovery_rate": 0.0,
+    "mortality_non_recovered": 66.6666666667
+   }
+  ]
+ },
+ "d1": {
+  "category": "d",
+  "question": "Among patients with an admission SOFA score of at least 4, check which of these abnormalities each patient had during the first two ICU days:\n- White blood cell count above 12 K/uL\n- Glucose above 180 mg/dL\n- Sodium below 135 mmol/L\n- Potassium above 5.0 mmol/L\n- Temperature above 38.0 C\nGroup the patients by how many different abnormalities they had. For each group report the number of patients, the in-hospital mortality rate, the average hospital length of stay and the percentage who were ever on mechanical ventilation. Also report, for each laboratory or vital sign, the share of patients that had at least one measurement in those two days.",
+  "group_cols": [
+   "n_crit"
+  ],
+  "ordered": false,
+  "note": "",
+  "columns": [
+   "n_crit",
+   "patients",
+   "mortality",
+   "avg_hospital_los",
+   "pct_vent",
+   "highest_wbc_k_per_ul",
+   "highest_glucose_mg_dl",
+   "lowest_sodium_mmol_l",
+   "highest_potassium_mmol_l",
+   "highest_temp_c"
+  ],
+  "rows": [
+   {
+    "n_crit": 0,
+    "patients": 32,
+    "mortality": 3.125,
+    "avg_hospital_los": 9.65625,
+    "pct_vent": 37.5,
+    "highest_wbc_k_per_ul": 100.0,
+    "highest_glucose_mg_dl": 100.0,
+    "lowest_sodium_mmol_l": 98.75,
+    "highest_potassium_mmol_l": 100.0,
+    "highest_temp_c": 100.0
+   },
+   {
+    "n_crit": 1,
+    "patients": 29,
+    "mortality": 13.7931034483,
+    "avg_hospital_los": 10.6551724138,
+    "pct_vent": 37.9310344828,
+    "highest_wbc_k_per_ul": 100.0,
+    "highest_glucose_mg_dl": 100.0,
+    "lowest_sodium_mmol_l": 98.75,
+    "highest_potassium_mmol_l": 100.0,
+    "highest_temp_c": 100.0
+   },
+   {
+    "n_crit": 2,
+    "patients": 14,
+    "mortality": 14.2857142857,
+    "avg_hospital_los": 12.2142857143,
+    "pct_vent": 85.7142857143,
+    "highest_wbc_k_per_ul": 100.0,
+    "highest_glucose_mg_dl": 100.0,
+    "lowest_sodium_mmol_l": 98.75,
+    "highest_potassium_mmol_l": 100.0,
+    "highest_temp_c": 100.0
+   },
+   {
+    "n_crit": 3,
+    "patients": 5,
+    "mortality": 20.0,
+    "avg_hospital_los": 10.8,
+    "pct_vent": 0.0,
+    "highest_wbc_k_per_ul": 100.0,
+    "highest_glucose_mg_dl": 100.0,
+    "lowest_sodium_mmol_l": 98.75,
+    "highest_potassium_mmol_l": 100.0,
+    "highest_temp_c": 100.0
+   }
+  ]
+ },
+ "d2": {
+  "category": "d",
+  "question": "Looking only at patients aged 65 or older, count how many of these four findings each patient had in their first three ICU days: hemoglobin below 8 g/dL, platelets below 150 K/uL, bicarbonate below 22 mmol/L, and BUN above 30 mg/dL. Missing measurements are not findings. Group by that count and report patient count, in-hospital mortality rate, average Charlson comorbidity index and the percentage who received vasopressors at any point, plus the measurement coverage of each of the four tests.",
+  "group_cols": [
+   "n_crit"
+  ],
+  "ordered": false,
+  "note": "",
+  "columns": [
+   "n_crit",
+   "patients",
+   "mortality",
+   "avg_charlson",
+   "pct_pressor",
+   "lowest_hemoglobin_g_dl",
+   "lowest_platelets_k_per_ul",
+   "lowest_bicarbonate_mmol_l",
+   "highest_bun_mg_dl"
+  ],
+  "rows": [
+   {
+    "n_crit": 0,
+    "patients": 24,
+    "mortality": 4.1666666667,
+    "avg_charlson": 2.3333333333,
+    "pct_pressor": 12.5,
+    "lowest_hemoglobin_g_dl": 100.0,
+    "lowest_platelets_k_per_ul": 97.619047619,
+    "lowest_bicarbonate_mmol_l": 100.0,
+    "highest_bun_mg_dl": 100.0
+   },
+   {
+    "n_crit": 1,
+    "patients": 12,
+    "mortality": 33.3333333333,
+    "avg_charlson": 3.0833333333,
+    "pct_pressor": 25.0,
+    "lowest_hemoglobin_g_dl": 100.0,
+    "lowest_platelets_k_per_ul": 97.619047619,
+    "lowest_bicarbonate_mmol_l": 100.0,
+    "highest_bun_mg_dl": 100.0
+   },
+   {
+    "n_crit": 2,
+    "patients": 5,
+    "mortality": 20.0,
+    "avg_charlson": 2.4,
+    "pct_pressor": 40.0,
+    "lowest_hemoglobin_g_dl": 100.0,
+    "lowest_platelets_k_per_ul": 97.619047619,
+    "lowest_bicarbonate_mmol_l": 100.0,
+    "highest_bun_mg_dl": 100.0
+   },
+   {
+    "n_crit": 4,
+    "patients": 1,
+    "mortality": 100.0,
+    "avg_charlson": 1.0,
+    "pct_pressor": 100.0,
+    "lowest_hemoglobin_g_dl": 100.0,
+    "lowest_platelets_k_per_ul": 97.619047619,
+    "lowest_bicarbonate_mmol_l": 100.0,
+    "highest_bun_mg_dl": 100.0
+   }
+  ]
+ },
+ "d3": {
+  "category": "d",
+  "question": "For every patient, determine which of these occurred in the first two ICU days:\n- Lactate above 2 mmol/L\n- Creatinine above 1.5 mg/dL\n- Total bilirubin above 1.2 mg/dL\n- Lowest mean arterial pressure below 65 mmHg\nGroup patients by the number of these they met (0 to 4) and report the patient count, in-hospital mortality rate and average admission SOFA score for each group, along with how many patients had each measurement recorded (as a percentage).",
+  "group_cols": [
+   "n_crit"
+  ],
+  "ordered": false,
+  "note": "",
+  "columns": [
+   "n_crit",
+   "patients",
+   "mortality",
+   "avg_sofa",
+   "highest_lactate_mmol_l",
+   "highest_creatinine_mg_dl",
+   "highest_total_bilirubin_mg_dl",
+   "lowest_map_mmhg"
+  ],
+  "rows": [
+   {
+    "n_crit": 0,
+    "patients": 23,
+    "mortality": 4.347826087,
+    "avg_sofa": 4.347826087,
+    "highest_lactate_mmol_l": 93.0,
+    "highest_creatinine_mg_dl": 100.0,
+    "highest_total_bilirubin_mg_dl": 78.0,
+    "lowest_map_mmhg": 100.0
+   },
+   {
+    "n_crit": 1,
+    "patients": 35,
+    "mortality": 2.8571428571,
+    "avg_sofa": 5.5142857143,
+    "highest_lactate_mmol_l": 93.0,
+    "highest_creatinine_mg_dl": 100.0,
+    "highest_total_bilirubin_mg_dl": 78.0,
+    "lowest_map_mmhg": 100.0
+   },
+   {
+    "n_crit": 2,
+    "patients": 30,
+    "mortality": 13.3333333333,
+    "avg_sofa": 6.9666666667,
+    "highest_lactate_mmol_l": 93.0,
+    "highest_creatinine_mg_dl": 100.0,
+    "highest_total_bilirubin_mg_dl": 78.0,
+    "lowest_map_mmhg": 100.0
+   },
+   {
+    "n_crit": 3,
+    "patients": 9,
+    "mortality": 0.0,
+    "avg_sofa": 8.4444444444,
+    "highest_lactate_mmol_l": 93.0,
+    "highest_creatinine_mg_dl": 100.0,
+    "highest_total_bilirubin_mg_dl": 78.0,
+    "lowest_map_mmhg": 100.0
+   },
+   {
+    "n_crit": 4,
+    "patients": 3,
+    "mortality": 100.0,
+    "avg_sofa": 10.0,
+    "highest_lactate_mmol_l": 93.0,
+    "highest_creatinine_mg_dl": 100.0,
+    "highest_total_bilirubin_mg_dl": 78.0,
+    "lowest_map_mmhg": 100.0
+   }
+  ]
+ },
+ "e1": {
+  "category": "e",
+  "question": "Among patients who received vasopressors on at least one ICU day, what percentage of the in-hospital deaths came from each ICU admission source?",
+  "group_cols": [
+   "icu_admission_source"
+  ],
+  "ordered": false,
+  "note": "",
+  "columns": [
+   "icu_admission_source",
+   "share_of_deaths"
+  ],
+  "rows": [
+   {
+    "icu_admission_source": "Hospital ward",
+    "share_of_deaths": 33.3333333333
+   },
+   {
+    "icu_admission_source": "Operating room",
+    "share_of_deaths": 33.3333333333
+   },
+   {
+    "icu_admission_source": "Transfer from outside hospital",
+    "share_of_deaths": 16.6666666667
+   },
+   {
+    "icu_admission_source": "Emergency department",
+    "share_of_deaths": 16.6666666667
+   }
+  ]
+ },
+ "e2": {
+  "category": "e",
+  "question": "Among patients aged 65 or older who were on mechanical ventilation at least once, what share of them belongs to each primary diagnosis category?",
+  "group_cols": [
+   "primary_diagnosis_category"
+  ],
+  "ordered": false,
+  "note": "",
+  "columns": [
+   "primary_diagnosis_category",
+   "share_of_ventilated"
+  ],
+  "rows": [
+   {
+    "primary_diagnosis_category": "Respiratory failure",
+    "share_of_ventilated": 31.25
+   },
+   {
+    "primary_diagnosis_category": "Sepsis",
+    "share_of_ventilated": 18.75
+   },
+   {
+    "primary_diagnosis_category": "GI/Hepatic",
+    "share_of_ventilated": 18.75
+   },
+   {
+    "primary_diagnosis_category": "Post-surgical",
+    "share_of_ventilated": 12.5
+   },
+   {
+    "primary_diagnosis_category": "Trauma",
+    "share_of_ventilated": 6.25
+   },
+   {
+    "primary_diagnosis_category": "Neurologic",
+    "share_of_ventilated": 6.25
+   },
+   {
+    "primary_diagnosis_category": "Cardiac",
+    "share_of_ventilated": 6.25
+   }
+  ]
+ },
+ "e3": {
+  "category": "e",
+  "question": "Of the sepsis patients who survived, what percentage were discharged to each location?",
+  "group_cols": [
+   "icu_discharge_location"
+  ],
+  "ordered": false,
+  "note": "",
+  "columns": [
+   "icu_discharge_location",
+   "share_of_survivors"
+  ],
+  "rows": [
+   {
+    "icu_discharge_location": "Home",
+    "share_of_survivors": 45.4545454545
+   },
+   {
+    "icu_discharge_location": "Inpatient rehabilitation",
+    "share_of_survivors": 18.1818181818
+   },
+   {
+    "icu_discharge_location": "Another acute care hospital",
+    "share_of_survivors": 18.1818181818
+   },
+   {
+    "icu_discharge_location": "Skilled nursing facility",
+    "share_of_survivors": 13.6363636364
+   },
+   {
+    "icu_discharge_location": "Long-term acute care hospital",
+    "share_of_survivors": 4.5454545455
+   }
+  ]
+ },
+ "f1": {
+  "category": "f",
+  "question": "What was the average highest lactate on ICU day 3 for patients who survived?",
+  "group_cols": [],
+  "ordered": false,
+  "note": "near miss: a specific day, not a change or a window",
+  "columns": [
+   "avg_lactate_day3_survivors"
+  ],
+  "rows": [
+   {
+    "avg_lactate_day3_survivors": 1.4892857143
+   }
+  ]
+ },
+ "f2": {
+  "category": "f",
+  "question": "What is the average age of patients who did not survive?",
+  "group_cols": [],
+  "ordered": false,
+  "note": "near miss: 'did not' without a comparison",
+  "columns": [
+   "avg_age_non_survivors"
+  ],
+  "rows": [
+   {
+    "avg_age_non_survivors": 79.6666666667
+   }
+  ]
+ },
+ "f3": {
+  "category": "f",
+  "question": "How many patients were on mechanical ventilation for more than two ICU days?",
+  "group_cols": [],
+  "ordered": false,
+  "note": "near miss: 'more than two' and 'days' without consecutive",
+  "columns": [
+   "patients"
+  ],
+  "rows": [
+   {
+    "patients": 17
+   }
+  ]
+ },
+ "f4": {
+  "category": "f",
+  "question": "Among patients older than 65, what is the rate of mechanical ventilation for each sex?",
+  "group_cols": [
+   "sex"
+  ],
+  "ordered": false,
+  "note": "near miss: an age limit and a flag rate, no share of a subset",
+  "columns": [
+   "sex",
+   "pct_ventilated"
+  ],
+  "rows": [
+   {
+    "sex": "Female",
+    "pct_ventilated": 37.5
+   },
+   {
+    "sex": "Male",
+    "pct_ventilated": 41.6666666667
+   }
+  ]
+ }
+}

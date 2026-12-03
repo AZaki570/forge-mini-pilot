@@ -7,8 +7,10 @@ import secrets
 from contextlib import contextmanager
 from pathlib import Path
 
+from core.state_dir import state_path
+
 PROMPT_PATH = Path(__file__).parent / "prompts" / "sql_agent.md"
-AGENT_LOG_PATH = Path(__file__).parent / "agent.log"
+AGENT_LOG_PATH = state_path("agent.log", default=Path(__file__).parent / "agent.log")
 
 MAX_GENERATION_ATTEMPTS = 3
 

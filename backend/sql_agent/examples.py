@@ -12,9 +12,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable
 
+from core.state_dir import state_path
+
 from .text import _tokens
 
-EXAMPLES_PATH = Path(__file__).resolve().parents[1] / "verified_examples.jsonl"
+EXAMPLES_PATH = state_path("verified_examples.jsonl")
 MAX_QUESTION_CHARS = 300
 MAX_SQL_CHARS = 2_000
 _lock = threading.Lock()

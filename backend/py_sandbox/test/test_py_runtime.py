@@ -24,11 +24,6 @@ def png_of(result):
     return raw
 
 
-def skip_if_no_chrome(result):
-    if result.get("image_error") and "Chrome" in result["image_error"]:
-        pytest.skip("Chrome is not installed for kaleido: " + result["image_error"])
-
-
 # ---------------------------------------------------------------------------------- happy paths
 def test_groupby_result_table():
     r = run("import pandas as pd\nresult = patients.groupby('sex')['age'].mean().round(1)")
@@ -110,14 +105,16 @@ def test_seaborn_figure_is_returned_as_png():
     png_of(r)
 
 
-def test_plotly_figure_is_rendered_to_png():
+def test_plotly_figure_comes_back_as_data_for_the_browser_to_draw():
     r = run(
         "import plotly.express as px\nfig = px.bar(patients.groupby('sex', as_index=False)['age'].mean(), x='sex', y='age')",
         overrides={"wall_seconds": 90},
     )
     assert r["status"] == "success", r
-    skip_if_no_chrome(r)
-    png_of(r)
+    # no browser engine on the server: the checked figure is sent as plain data (traces and layout)
+    assert r["image"] is None and r["image_error"] is None
+    assert r["figure"]["data"] and r["figure"]["data"][0]["type"] == "bar"
+    assert isinstance(r["figure"]["layout"], dict)
 
 
 def test_plotly_figure_with_remote_image_is_not_fetched():
@@ -127,7 +124,7 @@ def test_plotly_figure_with_remote_image_is_not_fetched():
         overrides={"wall_seconds": 60},
     )
     assert r["status"] == "success"
-    assert r["image"] is None and "URL" in r["image_error"]
+    assert r["image"] is None and r["figure"] is None and "URL" in r["image_error"]
 
 
 def test_plotly_json_checks():

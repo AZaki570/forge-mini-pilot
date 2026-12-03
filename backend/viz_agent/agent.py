@@ -22,7 +22,6 @@ from sql_agent.state import FinalResult, Presentation
 from .profile import build_profile, is_simple_shape, is_small_summary
 from .usefulness import chart_carries_information, has_chartable_numbers
 from .state import VisualizationResponse
-from .codegen import build_scripts
 from .validate import CHART_PRESENTATION_TYPES, build_presentations, fill_charts, requested_chart_kinds, widen_to_long
 
 PROMPT_PATH = Path(__file__).parent / "prompts" / "viz_agent.md"
@@ -84,11 +83,6 @@ def _propose(agent, result: FinalResult) -> list[dict] | None:
 def visualize_result(
     agent,
     result: FinalResult,
-    *,
-    cohort_file: str | None = None,
-    fix_steps: list[dict] | None = None,
-    with_code: bool = True,
-    code_on_demand: bool = False,
 ) -> FinalResult:
     """Attach chart presentations to a successful SQL result. Never changes anything else."""
     if result.status != "success" or result.data is None or result.answer is None:
@@ -102,9 +96,8 @@ def visualize_result(
     # One row with a column per measure would chart as several single bars: chart it as one row per measure instead.
     answer_table = data  # the shape the table has as the answer, before any reshape for the charts
     widened = widen_to_long(data)
-    reshape: list[str] = []
     if widened is not None:
-        data, reshape = widened
+        data = widened[0]
         result = result.model_copy(update={"chart_data": data})
     if data.truncated:
         candidates: list[dict] | None = []  # partial rows cannot support trustworthy charts
@@ -127,20 +120,7 @@ def visualize_result(
     presentations = fill_charts(data=data, presentations=presentations, title=title, target=MAX_CHARTS, question=result.question)
     if not any(p.type in CHART_PRESENTATION_TYPES for p in presentations):
         presentations = build_presentations(data=data, candidates=[], title=title)  # the table presentation
-    sql = result.metadata.sql if result.metadata else None
-
-    def attach_code(p: Presentation) -> Presentation:
-        if not with_code:
-            return p
-        if code_on_demand and not reshape:  # a reshaped chart's script needs the reshape lines, so it is built now
-            # The scripts are large and most answers never open the Python tab, so they are built on request.
-            return p.model_copy(update={"code_on_demand": True})
-        scripts = build_scripts(p, data, sql=sql, cohort_file=cohort_file, fix_steps=fix_steps, after_load=reshape)
-        return p.model_copy(
-            update={"python_code": scripts["plotly"], "python_code_seaborn": scripts["seaborn"]}
-        )
-
-    charts = [attach_code(p) for p in presentations if p.type in CHART_PRESENTATION_TYPES]
+    charts = [p for p in presentations if p.type in CHART_PRESENTATION_TYPES]
     primary: Presentation | None = (
         charts[0] if charts else (presentations[0] if presentations else result.presentation)
     )

@@ -2,7 +2,6 @@
 """
 from typing import Any, Literal, TypedDict
 
-from pydantic.json_schema import SkipJsonSchema
 from pydantic import BaseModel, Field
 
 
@@ -19,6 +18,17 @@ class ColumnDefinition(BaseModel):
     key: str
     label: str
     data_type: Literal["string", "number", "boolean", "date", "datetime"]
+
+
+class Evidence(BaseModel):
+    """One excerpt of the dataset documentation (a preparation notebook or the research paper) an answer was written from."""
+    rank: int
+    source_type: str  # "notebook" or "research_paper"
+    source_name: str
+    section: str
+    columns: str | None = None
+    excerpt: str
+    cited: bool = False  # the answer cites this excerpt by its number
 
 
 class QueryData(BaseModel):
@@ -87,11 +97,6 @@ class Presentation(BaseModel):
         default=None,
         description="Who chose this chart: the visualization model, or the data-based fallback.",
     )
-    # Set by the visualization stage after validation. Hidden from the model's output schema.
-    python_code: SkipJsonSchema[str | None] = None
-    python_code_seaborn: SkipJsonSchema[str | None] = None
-    # True when the scripts were left out of the response to keep it small; POST /v1/viz/code builds them.
-    code_on_demand: SkipJsonSchema[bool] = False
 
 
 class MethodReport(BaseModel):
@@ -194,6 +199,8 @@ class FinalResult(BaseModel):
     chart_data: QueryData | None = None
     # True when the question named the chart to draw and only that chart (not the usual set of four) was made.
     chart_requested: bool = False
+    # Set on an answer taken from the dataset documentation instead of the data: the excerpts it was written from.
+    evidence: list[Evidence] = Field(default_factory=list)
     presentation: Presentation | None = None
     presentations: list[Presentation] = Field(default_factory=list)
     metadata: QueryMetadata | None = None

@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pandas as pd
 
-PATH = Path(__file__).resolve().parents[3] / "benchmark_paper.csv"
+PATH = Path(__file__).resolve().parents[2] / "forge" / "benchmark_paper.csv"
 COLUMNS = ["id", "question", "published_value", "unit", "tolerance", "dataset_version", "source", "note"]
 UNITS = {"patients", "icu_stays", "patient_days", "percent", "value", "text", "episodes"}
 

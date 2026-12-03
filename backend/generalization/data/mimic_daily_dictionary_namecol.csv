@@ -1,0 +1,44 @@
+column_name,type,units_or_values,description
+SUBJECT_ID,int,,Patient identifier.
+stay_id,int,,ICU stay identifier.
+anchor_age,int,years,Patient age at the anchor year.
+gender,category,M; F,Patient gender.
+race,category,,
+bmi,float,kg/m2,
+charlson_score,int,0-10,Charlson comorbidity index.
+dx_group,category,,Primary diagnosis group of the stay.
+admission_location,category,,Where the patient was admitted from.
+sofa_admit,int,0-20,SOFA score on ICU admission.
+intime,date,,Time the patient entered the ICU.
+los_icu,int,days,Length of the ICU stay in days.
+los_hospital,int,days,
+discharge_location,category,,Where the patient went after the hospital stay.
+Hospital_Expire_Flag,binary flag,0/1,1 if the patient died during the hospital stay.
+icu_day_num,int,,Day of the ICU stay (1 = first day).
+charttime,date,,
+vent_flag,binary flag,0/1,Invasive ventilation on that day.
+vaso_flag,binary flag,0/1,Any vasopressor on that day.
+temp_max,float,degrees F,Highest temperature of the day.
+temp_min,float,degrees F,Lowest temperature of the day.
+hr_max,int,bpm,Highest heart rate.
+rr_max,int,/min,Highest respiratory rate.
+spo2_min,float,fraction 0-1,"Lowest oxygen saturation (a fraction, not a percent)."
+sbp_min,int,mmHg,
+MAP_min,int,mmHg,Lowest mean arterial pressure.
+gcs_min,int,3-15,Lowest Glasgow Coma Scale.
+urine_output_l,float,litres,Urine output of the day in litres.
+fio2_max,int,%,
+pf_ratio_min,float,,PaO2/FiO2 ratio (lowest).
+wbc_max,float,K/uL,
+platelet_min,float,K/uL,Lowest platelet count.
+hemoglobin_min,float,g/dL,
+sodium_min,float,mEq/L,
+potassium_max,float,mEq/L,
+bicarbonate_min,float,mEq/L,Lowest bicarbonate.
+bun_max,float,mg/dL,
+Creatinine_Max,float,mg/dL,Highest creatinine of the day.
+bilirubin_total_max,float,mg/dL,Highest total bilirubin.
+lactate_max,float,mmol/L,Highest lactate.
+glucose_max,float,mg/dL,
+first_careunit,category,,First ICU care unit of the stay.
+hadm_id,int,,Hospital admission identifier.

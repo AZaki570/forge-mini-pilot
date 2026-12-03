@@ -12,9 +12,9 @@ from __future__ import annotations
 import re
 from typing import Callable, Literal
 
-from sql_agent.state import Answer, CrossCheck, FinalResult, Presentation, QueryMetadata
+from sql_agent.state import Answer, CrossCheck, Evidence, FinalResult, Presentation, QueryMetadata
 
-Route = Literal["data", "general", "ask"]
+Route = Literal["data", "general", "docs", "ask"]
 ModelCall = Callable[[str, str], str]
 
 # Words that mean "compute something from the data".
@@ -49,12 +49,40 @@ _COMPUTES = re.compile(
     r"most|least|missing|null|distribution|correlat\w*)\b", re.IGNORECASE)
 
 
+# Questions about how the dataset was built or what its paper says: how a column was derived, the notebooks, the authors.
+# "How was that calculated?" with nothing named is about the last answer, not about the documentation.
+_SOURCE_STRONG = re.compile(
+    r"\bhow (?:is|was|are|were|does|do|did)\b(?!\s+(?:that|this|it|those|these)\b)[^?.!]{0,80}\b(?:derived?|calculated?|computed?|"
+    r"defined?|created?|constructed|built|coded|determined|imputed|cleaned|selected|chosen|identified|handled|collected|"
+    r"recorded|measured|obtained|processed|transformed|merged|filtered)\b"
+    r"|\bderivation\b|\bderived (?:from|rather|or|variables?|columns?|vs)\b|\bnotebooks?\b|\b(?:research|the|this) paper\b|"
+    r"\bpaper'?s\b|\bwho (?:wrote|authored|published)\b|\bthe authors?\b|\bdata (?:cleaning|preparation|preprocessing)\b"
+    r"|\b(?:which|what) (?:variables?|columns?|fields?)\b[^?.!]{0,40}\b(?:derived|computed|calculated)\b"
+    r"|\bwhere does\b[^?.!]{0,50}\b(?:information|data|values?|columns?|variables?|measurements?|scores?|fields?)\b[^?.!]{0,30}\bcome from\b"
+    r"|\bsource of (?:the )?[\w ]{0,30}\b(?:values?|data|columns?|variables?|measurements?|information)\b"
+    r"|\b(?:cleaned|transformed|modified|altered) or (?:changed|modified|left)\b|\bwas (?:the )?[\w ]{1,30} (?:cleaned|transformed|modified)\b",
+    re.IGNORECASE)
+_SOURCE_WEAK = re.compile(
+    r"\b(?:the study|study design|publication|journal|inclusion criteria|exclusion criteria|cohort (?:definition|selection|construction))\b",
+    re.IGNORECASE)
+# Asking for a calculation over groups ("how is mortality calculated for each diagnosis") is a request to compute it.
+_GROUPING = re.compile(
+    r"\b(?:per|for each|across|among|in each|stratified)\b|\bby (?:sex|gender|age|diagnosis|group|category|unit|day|year|race|ward|hospital)\b",
+    re.IGNORECASE)
+
+
 def route_question(question: str, has_history: bool = False) -> Route:
     """"data" (run the pipeline), "general" (answer without SQL) or "ask" (unclear: let the model classify).
 
     Decided from the wording, with no model: the cost of a wrong guess is a refusal on the data route or an unchecked
     answer on the general route, so only clear cases skip the classifier."""
     text = question or ""
+    if not _ABOUT_THE_ANALYSIS.search(text):
+        if _SOURCE_STRONG.search(text):
+            # asked over groups, it may be a request to compute: let the model decide
+            return "ask" if _GROUPING.search(text) else "docs"
+        if _SOURCE_WEAK.search(text) and not _COMPUTES.search(text):
+            return "docs"  # the caller falls back to "ask" when the documentation index is not installed
     if _ABOUT_THE_DATASET.search(text) and not _COMPUTES.search(text):
         return "general"  # "which columns relate to HIV?" is answered from the dictionary, not by a query
     data_words = bool(_DATA_WORDS.search(_MEANING.sub(" ", text)))
@@ -79,12 +107,22 @@ CLASSIFY_SYSTEM = (
 )
 
 
-def classify_with_model(question: str, call: ModelCall) -> Literal["data", "general", "both"]:
+# Added to the classifier's instructions only when the documentation index is installed.
+CLASSIFY_DOCS = (
+    " A third kind, DOCS, is a question about how a column of this dataset was derived or defined in its preparation "
+    "notebooks, or about what its research paper says (methods, authors, cohort criteria). Reply DOCS only for those; "
+    "reply with one word: DATA, GENERAL, BOTH or DOCS."
+)
+
+
+def classify_with_model(question: str, call: ModelCall, docs: bool = False) -> Literal["data", "general", "both", "docs"]:
     """One-word classification. Any failure or unclear reply means DATA, the safe default."""
     try:
-        reply = (call(CLASSIFY_SYSTEM, question) or "").strip().upper()
+        reply = (call(CLASSIFY_SYSTEM + (CLASSIFY_DOCS if docs else ""), question) or "").strip().upper()
     except Exception:
         return "data"
+    if docs and reply.startswith("DOCS"):
+        return "docs"
     if reply.startswith("BOTH"):
         return "both"
     return "general" if reply.startswith("GENERAL") else "data"
@@ -156,5 +194,21 @@ def general_result(question: str, text: str) -> FinalResult:
         metadata=QueryMetadata(
             sql=None, verified=False,
             cross_check=CrossCheck(status="not_checked", category="general_answer", reason=NOT_CHECKED_REASON),
+        ),
+    )
+
+
+DOCS_REASON = "Answered from the dataset documentation (preparation notebooks and research paper), not from the data, so it was not checked against the data."
+
+
+def docs_result(question: str, text: str, evidence: list[dict]) -> FinalResult:
+    """An answer written from retrieved documentation: no table or chart, the excerpts it used, labelled as such."""
+    return FinalResult(
+        status="success", question=question, task_type="both",
+        answer=Answer(type="text", title="From the dataset documentation", summary=text, display_value=text[:200]),
+        data=None, presentation=Presentation(type="text"), presentations=[], evidence=[Evidence(**e) for e in evidence],
+        metadata=QueryMetadata(
+            sql=None, verified=False,
+            cross_check=CrossCheck(status="not_checked", category="docs_answer", reason=DOCS_REASON),
         ),
     )

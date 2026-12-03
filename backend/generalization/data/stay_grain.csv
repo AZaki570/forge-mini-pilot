@@ -1,0 +1,101 @@
+stay_id,age,gender,dx_group,admission_source,sofa_on_admission,icu_los_days,died,min_map,max_creatinine,max_lactate,min_gcs,ever_ventilated,days_ventilated,ever_pressor,disposition
+30000001,67,F,Other,Operating room,5,2,0,68,2.02,2.6,14,0,0,0,Inpatient rehabilitation
+30000002,56,F,Sepsis,Emergency department,5,5,0,72,1.44,1.2,14,0,0,0,Inpatient rehabilitation
+30000003,56,M,Sepsis,Emergency department,4,2,0,73,0.55,1.3,14,0,0,0,Inpatient rehabilitation
+30000004,57,M,Post-surgical,Operating room,4,3,0,74,2.41,3.2,12,1,3,0,Inpatient rehabilitation
+30000005,56,F,Cardiac,Emergency department,4,3,0,89,0.85,1.6,11,1,2,0,Long-term acute care hospital
+30000006,56,F,Sepsis,Operating room,7,9,0,72,1.77,2.0,10,1,9,0,Home
+30000007,75,F,Sepsis,Emergency department,6,6,0,76,1.34,2.4,14,0,0,0,Home
+30000008,83,M,Trauma,Emergency department,9,4,0,58,3.17,3.8,13,1,1,1,Long-term acute care hospital
+30000009,80,M,Sepsis,Transfer from outside hospital,5,8,0,74,1.82,,13,0,0,0,Long-term acute care hospital
+30000010,53,M,Neurologic,Emergency department,5,5,0,71,1.75,1.9,10,0,0,1,Home
+30000011,65,F,Cardiac,Operating room,6,3,0,80,1.69,2.7,14,0,0,0,Home
+30000012,38,F,Cardiac,Emergency department,3,8,0,81,1.42,1.3,14,0,0,0,Another acute care hospital
+30000013,84,M,Trauma,Emergency department,4,8,0,65,1.06,2.6,12,0,0,1,Long-term acute care hospital
+30000014,60,M,Sepsis,Emergency department,4,3,0,69,0.68,1.0,15,0,0,0,Inpatient rehabilitation
+30000015,73,M,Neurologic,Transfer from outside hospital,6,6,0,77,1.24,1.3,5,1,1,0,Home
+30000016,37,M,Post-surgical,Hospital ward,7,2,0,83,1.87,1.4,13,0,0,0,Home
+30000017,84,M,Cardiac,Transfer from outside hospital,6,13,1,59,1.38,1.1,8,1,13,1,Death
+30000018,47,F,Sepsis,Hospital ward,6,4,0,75,1.32,3.4,15,0,0,0,Another acute care hospital
+30000019,60,F,Respiratory failure,Operating room,5,4,0,61,1.05,1.4,13,0,0,0,Another acute care hospital
+30000020,57,F,Post-surgical,Emergency department,3,2,0,73,1.21,,13,0,0,0,Long-term acute care hospital
+30000021,56,M,Trauma,Operating room,7,4,0,82,1.32,1.8,15,0,0,0,Skilled nursing facility
+30000022,72,M,Neurologic,Emergency department,9,2,0,70,0.8,2.7,11,0,0,0,Skilled nursing facility
+30000023,59,M,Respiratory failure,Emergency department,9,10,0,58,1.4,2.3,11,1,9,1,Home
+30000024,91,F,Respiratory failure,Operating room,9,3,0,68,1.34,2.1,11,1,2,0,Skilled nursing facility
+30000025,38,M,Sepsis,Hospital ward,2,1,0,72,1.17,1.1,14,0,0,0,Skilled nursing facility
+30000026,72,M,Sepsis,Hospital ward,4,8,0,62,1.03,1.2,15,0,0,0,Home
+30000027,51,F,Sepsis,Operating room,8,2,0,83,2.75,3.1,15,0,0,0,Another acute care hospital
+30000028,30,M,Post-surgical,Emergency department,8,2,0,71,0.93,1.0,15,0,0,0,Home
+30000029,44,M,Post-surgical,Emergency department,7,7,0,60,1.68,2.0,14,0,0,0,Home
+30000030,76,M,Cardiac,Emergency department,1,6,0,76,0.75,2.4,15,0,0,0,Long-term acute care hospital
+30000031,48,F,Other,Emergency department,9,4,0,59,1.48,1.5,12,1,1,1,Inpatient rehabilitation
+30000032,59,F,Sepsis,Emergency department,9,4,0,58,1.3,3.7,11,1,1,1,Home
+30000033,66,M,Sepsis,Emergency department,9,4,0,58,3.15,1.6,10,1,4,1,Home
+30000034,47,F,Respiratory failure,Operating room,9,1,0,66,0.98,2.9,14,0,0,0,Skilled nursing facility
+30000035,55,M,Post-surgical,Emergency department,2,5,0,72,1.01,1.8,15,0,0,0,Home
+30000036,39,M,Respiratory failure,Hospital ward,7,3,0,80,0.52,2.3,15,0,0,0,Home
+30000037,78,M,Sepsis,Emergency department,7,3,1,64,1.09,2.4,10,1,3,0,Death
+30000038,26,M,Sepsis,Emergency department,11,2,0,62,1.36,2.7,11,1,2,1,Home
+30000039,71,F,GI/Hepatic,Emergency department,8,2,0,73,1.06,4.8,10,1,1,0,Skilled nursing facility
+30000040,58,M,Cardiac,Hospital ward,10,5,1,45,2.4,4.7,13,0,0,1,Death
+30000041,58,M,Cardiac,Transfer from outside hospital,3,4,0,84,0.79,2.7,15,0,0,1,Skilled nursing facility
+30000042,67,F,Sepsis,Hospital ward,6,1,0,78,2.19,2.2,14,0,0,0,Home
+30000043,38,M,Sepsis,Emergency department,3,2,0,64,0.99,0.7,13,0,0,0,Home
+30000044,39,F,Respiratory failure,Transfer from outside hospital,4,5,0,70,0.7,1.1,13,0,0,0,Home
+30000045,56,F,Neurologic,Emergency department,8,4,0,68,1.63,3.8,12,0,0,0,Home
+30000046,45,M,Sepsis,Transfer from outside hospital,8,2,0,68,0.71,3.4,13,0,0,0,Another acute care hospital
+30000047,74,M,Respiratory failure,Hospital ward,5,1,0,92,1.13,,11,1,1,0,Another acute care hospital
+30000048,90,F,Post-surgical,Emergency department,5,1,1,67,0.43,3.3,11,1,1,0,Death
+30000049,79,M,GI/Hepatic,Operating room,9,1,0,80,0.78,,15,0,0,0,Home
+30000050,66,F,Respiratory failure,Hospital ward,5,3,0,88,1.34,1.1,14,0,0,0,Home
+30000051,74,F,Neurologic,Hospital ward,3,1,0,67,0.6,,12,0,0,0,Another acute care hospital
+30000052,63,M,Sepsis,Transfer from outside hospital,2,2,0,69,1.07,0.8,13,0,0,0,Home
+30000053,55,M,Cardiac,Emergency department,6,2,0,78,1.48,1.8,15,0,0,0,Inpatient rehabilitation
+30000054,82,M,Trauma,Emergency department,6,1,0,79,1.83,1.1,15,0,0,0,Skilled nursing facility
+30000055,75,F,Sepsis,Emergency department,10,1,0,79,1.76,2.2,14,1,1,0,Inpatient rehabilitation
+30000056,37,F,Trauma,Emergency department,13,3,0,62,4.61,1.8,15,0,0,1,Home
+30000057,63,F,Trauma,Operating room,1,2,0,72,0.41,1.0,12,1,2,0,Another acute care hospital
+30000058,28,M,Cardiac,Emergency department,10,3,0,50,1.9,1.9,13,1,3,1,Home
+30000059,44,F,Neurologic,Operating room,3,3,0,82,2.22,2.9,9,1,3,0,Inpatient rehabilitation
+30000060,59,M,Post-surgical,Transfer from outside hospital,7,5,0,69,1.97,1.0,15,0,0,0,Home
+30000061,62,F,Respiratory failure,Hospital ward,7,2,0,85,1.87,0.7,11,1,1,0,Home
+30000062,75,F,Post-surgical,Emergency department,0,4,0,73,1.16,2.3,13,0,0,0,Skilled nursing facility
+30000063,85,M,Cardiac,Emergency department,8,5,0,81,0.95,2.1,15,0,0,0,Inpatient rehabilitation
+30000064,47,M,Respiratory failure,Emergency department,5,5,0,73,2.54,1.9,12,1,4,0,Long-term acute care hospital
+30000065,47,M,Trauma,Operating room,6,2,0,69,1.54,1.1,13,0,0,0,Home
+30000066,83,M,Respiratory failure,Emergency department,12,4,1,53,1.15,5.5,8,1,4,1,Death
+30000067,95,M,Respiratory failure,Operating room,12,4,1,62,1.24,7.2,9,1,4,1,Death
+30000068,55,F,Respiratory failure,Emergency department,8,3,0,77,1.81,2.3,15,0,0,0,Home
+30000069,56,M,Cardiac,Emergency department,8,4,0,86,0.98,2.2,11,1,1,0,Home
+30000070,85,M,Sepsis,Hospital ward,6,5,0,81,1.24,1.6,14,0,0,0,Skilled nursing facility
+30000071,75,F,Post-surgical,Hospital ward,2,2,0,66,1.56,1.0,14,0,0,0,Inpatient rehabilitation
+30000072,81,M,GI/Hepatic,Hospital ward,11,5,1,58,3.68,3.5,12,0,0,1,Death
+30000073,61,F,Sepsis,Emergency department,12,13,0,66,1.59,4.2,11,1,5,0,Skilled nursing facility
+30000074,65,M,GI/Hepatic,Hospital ward,1,6,0,71,0.88,1.1,15,0,0,0,Inpatient rehabilitation
+30000075,68,F,Post-surgical,Transfer from outside hospital,7,2,0,89,1.1,0.6,10,1,2,0,Home
+30000076,60,M,Sepsis,Emergency department,9,6,0,55,2.7,1.7,13,0,0,1,Another acute care hospital
+30000077,70,F,Cardiac,Emergency department,2,12,0,63,1.36,3.7,12,0,0,0,Long-term acute care hospital
+30000078,71,M,Trauma,Hospital ward,4,2,0,83,0.64,1.2,15,0,0,0,Long-term acute care hospital
+30000079,56,F,Neurologic,Operating room,8,6,0,68,2.11,3.7,8,1,4,0,Home
+30000080,52,F,Respiratory failure,Transfer from outside hospital,5,4,0,65,2.39,1.7,12,0,0,0,Skilled nursing facility
+30000081,69,F,Cardiac,Operating room,5,11,0,76,1.3,2.1,15,0,0,0,Skilled nursing facility
+30000082,60,M,Cardiac,Emergency department,3,3,1,67,3.22,2.8,11,1,3,0,Death
+30000083,88,M,GI/Hepatic,Emergency department,9,3,0,74,3.49,2.2,12,1,3,0,Home
+30000084,95,F,GI/Hepatic,Transfer from outside hospital,11,5,0,81,0.91,2.8,10,1,4,0,Home
+30000085,82,M,GI/Hepatic,Operating room,2,8,0,71,2.46,2.2,15,0,0,0,Another acute care hospital
+30000086,43,F,Respiratory failure,Emergency department,7,3,0,79,1.78,0.8,11,1,1,0,Hospice
+30000087,55,M,Cardiac,Hospital ward,4,5,0,65,1.2,1.0,11,1,4,0,Inpatient rehabilitation
+30000088,63,M,Other,Operating room,8,3,0,75,1.25,2.4,13,0,0,0,Skilled nursing facility
+30000089,57,M,Post-surgical,Emergency department,5,8,0,72,3.71,1.7,15,0,0,0,Home
+30000090,25,F,Sepsis,Emergency department,3,1,0,81,3.1,0.5,13,1,1,0,Home
+30000091,66,F,Cardiac,Emergency department,1,1,0,82,0.77,0.7,15,0,0,0,Hospice
+30000092,62,M,Post-surgical,Emergency department,5,3,0,80,1.49,1.5,15,0,0,0,Another acute care hospital
+30000093,58,M,Respiratory failure,Operating room,5,1,0,79,1.36,0.5,13,1,1,0,Home
+30000094,70,M,Trauma,Operating room,6,9,0,63,0.85,2.3,15,0,0,1,Long-term acute care hospital
+30000095,54,M,Trauma,Emergency department,4,13,0,73,1.42,1.7,10,1,1,0,Skilled nursing facility
+30000096,68,M,Respiratory failure,Hospital ward,7,4,0,76,0.95,1.1,13,1,1,0,Another acute care hospital
+30000097,88,M,Trauma,Operating room,9,7,1,53,2.62,3.4,12,0,0,1,Death
+30000098,22,M,Neurologic,Emergency department,5,2,0,84,0.99,2.6,6,1,1,0,Home
+30000099,63,F,Neurologic,Emergency department,3,1,0,72,2.43,0.5,10,1,1,0,Home
+30000100,55,M,Cardiac,Hospital ward,7,1,0,81,1.73,2.4,10,1,1,0,Skilled nursing facility

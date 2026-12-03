@@ -29,11 +29,16 @@ anthropic
 # Tests
 pytest
 
-# Chart rendering for the "Run" button (kaleido also needs Chrome: run `plotly_get_chrome`)
+# Figures from the Python sandbox (Plotly figures are sent to the browser; Matplotlib and seaborn are drawn on the server)
 plotly
-kaleido
 seaborn
 matplotlib
+
+# Dataset documentation search (backend/rag): loads on the first documentation question; without these it is switched off.
+# Sentence Transformers 6 / Transformers 5 break the Jina v2 model's remote code, so both stay below those versions.
+chromadb>=1.5.9
+sentence-transformers==5.2.2
+transformers>=4.57.6,<5
 
 # Python sandbox (scipy.stats is on its module allow-list)
 scipy

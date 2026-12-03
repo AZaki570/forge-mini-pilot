@@ -50,7 +50,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", help="Override the configured model or Azure deployment.")
     parser.add_argument("--max-attempts", type=int, choices=range(1, 4), default=1)
-    parser.add_argument("--benchmark", type=Path, default=ROOT / "benchmark.csv")
+    parser.add_argument("--benchmark", type=Path, default=ROOT / "backend" / "forge" / "benchmark.csv")
     parser.add_argument("--output", type=Path, default=ROOT / "checker_reports")
     parser.add_argument("--limit", type=int, help="Run only the first N questions.")
     args = parser.parse_args()

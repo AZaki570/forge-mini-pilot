@@ -18,7 +18,7 @@ from verification.cross_check import cross_check
 from verification.gold_sql import GOLD_SQL
 
 ROOT = Path(__file__).resolve().parents[2]
-BENCHMARK_PATH = ROOT / "benchmark.csv"
+BENCHMARK_PATH = ROOT / "backend" / "forge" / "benchmark.csv"
 DATA_PATH = ROOT / "data" / "icu_synthetic_patient_days.csv"
 DICTIONARY_PATH = ROOT / "data" / "data_dictionary.csv"
 
