@@ -112,7 +112,7 @@ function AppFrame() {
   );
 }
 
-export function SecureQueryApp() {
+export function ClinQueryApp() {
   return (
     <DatasetProvider>
       <AppFrame />

@@ -1,1 +1,1 @@
-"""SecureQuery FastAPI service."""
+"""ClinQuery FastAPI service."""

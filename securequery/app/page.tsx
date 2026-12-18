@@ -1,5 +1,5 @@
-import { SecureQueryApp } from "@/components/SecureQueryApp";
+import { ClinQueryApp } from "@/components/ClinQueryApp";
 
 export default function Home() {
-  return <SecureQueryApp />;
+  return <ClinQueryApp />;
 }

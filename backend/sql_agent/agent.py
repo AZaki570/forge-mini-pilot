@@ -233,7 +233,7 @@ def get_active_model_provider() -> str:
 
 
 def set_active_model_provider(provider: str) -> dict[str, object]:
-    """Select one of the two model backends exposed by SecureQuery."""
+    """Select one of the two model backends exposed by ClinQuery."""
     if provider not in MODEL_PROVIDERS:
         raise ValueError("provider must be azure or llama_cpp")
     global _active_model_provider

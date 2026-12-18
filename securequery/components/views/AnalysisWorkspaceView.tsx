@@ -597,7 +597,7 @@ export function AnalysisWorkspaceView() {
                 {latest.tableRows.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => downloadTextFile("securequery_result.csv", resultToCsv(latest))}
+                    onClick={() => downloadTextFile("clinquery_result.csv", resultToCsv(latest))}
                     className="rounded-lg border border-[#d4d0dd] bg-white px-3 py-1.5 text-[13px] font-semibold text-[#3d3a45] hover:border-[#4e2a84]"
                   >
                     Download CSV

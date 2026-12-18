@@ -1,5 +1,5 @@
 ---
-name: SecureQuery
+name: ClinQuery
 description: Calm, lavender-tinted clinical data workbench with a single purple accent.
 colors:
   primary: "#4e2a84"
@@ -68,7 +68,7 @@ components:
     width: "240px"
 ---
 
-# Design System: SecureQuery
+# Design System: ClinQuery
 
 ## Overview
 

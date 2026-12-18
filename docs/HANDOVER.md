@@ -1,129 +1,222 @@
-# SecureQuery handover
+# ClinQuery handover
 
-For the next coding agent. Read this, then `backend/STRUCTURE.md` and `docs/architecture.md`.
+For the next developer or coding agent. This describes the repository as inspected on 7 Dec 2026. Start with this guide, then read [Backend structure](../backend/STRUCTURE.md), [Architecture](architecture.md), [Product notes](../securequery/PRODUCT.md), and [the app README](../securequery/README.md).
 
-## 1. What the project is
+## 1. Project summary
 
-SecureQuery answers clinical (ICU) data questions in plain language. Two parties answer **independently** and must agree:
+ClinQuery is a clinical data workbench for importing a cohort CSV and its data dictionary, asking questions in plain language, reviewing the SQL and assumptions, checking answers independently, and exploring results in charts or a sandbox.
 
-- **Writer** (`sql_agent/`, `question/query_spec.py`): turns the question into a structured form (Spec) compiled to SQL, or, when the form does not fit, runs the free SQL workflow (generate, validate, repair, execute).
-- **Checker** (`llm_checker/`, `verification/llm_checker_side.py`, `question/query_spec_pandas.py`): fills the same form and runs a pandas twin, or runs a free-SQL checker loop.
-- **Referee** (`verification/cross_check.py`): compares canonical labels and values, up to 3 rounds, gives value-free feedback, stops on repeat.
+The main stack is Next.js 16, React 19 and Tailwind CSS 4 in **securequery/**; FastAPI, pandas and DuckDB in **backend/**; LangGraph for the SQL writer; ChromaDB and Jina embeddings for notebook and paper search. The app is focused on ICU cohorts, while column meanings and counting rules are intended to come from each imported dictionary rather than fixed names.
 
-Production model: gpt-5.4-nano on Azure. Local Gemma is only for tiny smoke tests (Azure is much stronger: give the agent structure, tools, info, not Gemma tuning).
+The usual question path is:
 
-Flow: API (`api/main.py`) -> `_run_sql_agent` (one call budget per question) -> routing check (non-data question?) -> optional up-front split into parts -> writer vs checker cross-check -> optional relaxation of the minimum-size rule (only after an agreed empty table) -> viz agent -> result.
+1. The user imports a cohort and dictionary, reviews data quality suggestions and chooses which suggested fixes to accept.
+2. The web app sends the cohort and dictionary to the API. The API keeps a parsed copy in process memory and makes the schema and dictionary available to the answering pipeline.
+3. The SQL writer plans the answer, produces read-only SQL, validates and executes it in DuckDB, and returns a table or metric with its SQL and explanation.
+4. An independent checker answers the same question from the dataset brief. By default it writes a pandas calculation; an optional mode uses a separate SQL checker.
+5. A code referee compares the two answers. Agreement marks the answer checked. If they disagree, the system retries with value-free feedback and normally withholds the answer if the disagreement remains.
+6. The visualization agent proposes chart specifications. The browser renders them; it does not run model-generated chart code.
 
-## 2. Hard rules from the user (do not break)
+There is also a distinct documentation-answer path for questions about the dataset's preparation notebooks or research paper. It retrieves evidence from Chroma and displays the cited excerpts. Those answers are documentation-based; they are not cross-checked against cohort calculations.
 
-1. **Never call Azure** yourself. The user tests it. No live end-to-end runs.
-2. **No commits** unless asked. Nothing is committed from this work; the tree is dirty on branch `sql_agent`.
-3. **Max 2 agents at the same time.**
-4. **Generalise across ICU datasets.** Fixes must be wording-driven. Columns are ALWAYS resolved from the data dictionary through `core/dataset_roles.py` (`column_info`, `level_of`, `is_binary`, `is_patient_level`, `is_daily`, `entity_column`, `stay_column`, `day_column`, `day_unit`, `find_role`, `roles_for`, `identifier_columns`). Never infer meaning from column names or data statistics. The form is a template with no hard-coded columns. Clinical vocabulary in wording cues is fine.
-5. The synthetic dataset in `data/` is only a fixture: never hard-code its columns. Datasets stay ICU related but their names, units, levels and grain differ.
-6. Writer and checker share the "what is answered" objective (answer contract in `core/shared_context.py`) but stay independent in method.
-7. Deferred ideas, only if nano accuracy turns out weak: `columns_used` enum, strict schema, further task splitting.
+## 2. Start here
 
-## 2b. Privacy and safety invariants (never weaken)
+### Local development
 
-- Models see only the question, the schema, the dictionary (descriptions, category labels) and the conversation. **Never data rows or cell values.** Prompts built from the form route use the dictionary's labels, not values.
-- Feedback between writer and checker is **value-free**: it names the kind of difference ("different groups"), never values, SQL or column names.
-- **Do not show an answer when the two methods disagree**; `SECUREQUERY_DEBUG` (default off) only adds detail to the failure card. A general (non-data) answer is labelled "not checked" and has no rating buttons.
-- Identifier columns are never returned as plain values (validator rule, `SECUREQUERY_BLOCK_IDENTIFIERS`); aggregates like `COUNT(DISTINCT id)` are fine.
-- The Python sandbox only ever sees synthetic data. Secrets live only in the git-ignored `.env`.
-- The validator allows one plain `SELECT` (with `WITH`); `UNION/INTERSECT/EXCEPT` are rejected on purpose (a question with a second table of a different grouping is split up front instead).
+Requirements: Node.js 22 for the web app, Python 3.13, and **uv** for the backend development script. Start from the repository root:
 
-## 2c. Where quality stands (measured on local Gemma, synthetic data; nothing measured on nano)
+    cp .env.example .env
+    # Fill the Azure settings, or configure a reachable local llama.cpp server.
+    cd securequery
+    npm install
+    npm run dev:all
 
-- The four hard dev questions (change between two days with bands, ventilated-day bands plus survivors by location, criteria count with coverage, consecutive-day runs with recovery) all agreed and matched a pandas reference. The form route compiles most of them in code (no model-written SQL); Q3 part 1 uses free SQL.
-- Held-out baseline (24 unseen questions, run BEFORE the later generalisation fixes): 4 correct, 0 silently wrong, 20 honest failures. Re-measure: `backend/question_bank/run_live.py --server-url ... --out ...` (the user runs it on nano).
-- 4 expected failures remain (`backend/generalization/gaps.py`): hourly-index day windows in the form (3 probes, the form refuses clearly) and reading the day unit from the column name instead of the dictionary (1 probe, `core/dataset_roles._day_unit`).
-- The thing to watch on any new data: **silently wrong answers** (both methods share a wording hint that fires wrongly). The hint layer logs `HINT | override <field>` for every override; when in doubt it refuses and lets free SQL plus the checker answer.
+The web app is at http://localhost:3000; FastAPI listens on http://127.0.0.1:8000. The **dev:all** script starts both services. The backend script loads Python dependencies from the root **requirements.txt** through **uv**.
 
-## 3. What is done
+Use synthetic data while developing. Keep model credentials in the root **.env**, which is git-ignored. Do not print or copy its values into logs, source files, browser code, or this guide.
 
-- Layout reorganised into packages (`api core question sql_agent llm_checker verification viz_agent py_sandbox question_bank generalization tools tests`); see `backend/STRUCTURE.md`.
-- Dictionary-only column meaning (`core/dataset_roles.py`) with a static contract scan (`python backend/generalization/contract_scan.py` = 0 violations, allowlist `known_violations.py` is empty and must stay empty).
-- Azure readiness (`core/azure_runtime.py`): concurrency limiter, 429/5xx/timeout backoff honouring Retry-After, typed errors, one retry with doubled cap after `finish_reason=length`, COST/TOKENS log lines.
-- Cross-check loop, referee, feedback, canonical label comparison.
-- Split questions (`question/split_question.py`, `_answer_parts` in `api/main.py`): up-front split and failure-triggered split, parts in a parallel pool, `_combine_parts`.
-- Minimum-size relaxation (`question/relax.py`): once, only after an agreed empty table; the relaxed rerun runs with `_relaxing=True, _splitting=True`.
-- **Token-waste fixes (last pass)**, all with fake-model tests in `backend/tests/test_token_loops.py`:
-  1. One shared call budget per question (`core/call_budget.py`). Split questions raise the ceiling to `SECUREQUERY_MAX_MODEL_CALLS_SPLIT` (default 40); each part keeps a floor of `PART_FLOOR=8` so a part cannot starve another (`begin_split`, `part`). Single question limit stays 24.
-  2. Cut-off retry no longer re-bills the first request when the doubled-cap request fails (`sql_agent/agent.py` `ReasoningSafeAzureChat._generate`).
-  3. Referee feedback reaches every checker attempt (`llm_checker/agent.py` `check_question`).
-  4. Failed or cancelled question readings are not cached across questions (`question/understanding.py`; successes cached process-wide, failures only in the question's memo).
-  5. Routing check runs once per question, not per part or relaxed rerun (`api/main.py` `_run_sql_agent_inner`, memo key `routed`).
-  6. Identical form calls reused within a question: writer plan (`sql_agent/agent.py` `plan`, memo key `writer_form`), checker form (`verification/llm_checker_side.py` `spec_check_result`, memo key `checker_form`).
-  7. A permanently failed writer stops the checker from spending and the round does not wait for it (`verification/cross_check.py`, `call_budget.stoppable`).
-  8. Viz agent model call limit 3 -> 2 (`viz_agent/agent.py`).
-- Tests at last run: backend + tests **2,300 passed, 25 skipped, 4 xfailed**. Frontend (`securequery/`): 256 vitest passed, tsc clean (last checked before the final backend edits; recheck).
+The app can use Azure OpenAI or a local llama.cpp server. Azure settings are **AZURE_OPENAI_ENDPOINT**, **AZURE_OPENAI_API_KEY**, and **AZURE_OPENAI_DEPLOYMENT**; the provider can be changed in the app. The local option uses **LLAMA_CPP_BASE_URL** and **LLAMA_CPP_MODEL**. Full settings and defaults are in **.env.example**.
 
-## 4. What remains
+### Useful commands
 
-- Split the big files: `llm_checker/agent.py` (~3.8k lines), `question/query_spec.py` (~3.1k), `api/main.py` (~1.2k). Move code, change no behaviour, keep tests green after each move.
-- Measure on nano only: `backend/question_bank/run_live.py` on the held-out set (the user runs it, not you). Use results to decide on the deferred ideas.
-- Token accounting: viz calls run outside the question budget (bounded to 2 by middleware, not counted in the COST line). Consider counting them.
-- `_query` (non-stream route) has no timeout and can raise before the inner try; the stream route has timeout, cancel and keepalive. Align if needed.
-- A part of a split question may still run one relaxation inside the shared budget (intentional, but watch worst-case cost).
-- Hourly-index data handling has known gaps (daily is the well-covered case).
-- Possible shared-reading risk: successful question readings are cached process-wide per (owner, question, prompt hash); verify they stay dataset independent.
-- Optional: guided intro, a ponytail-style audit, structure and dead-code review (the user dropped these for now).
-- Frontend untouched in this pass; check `.env.example` and docs stay in sync with new settings.
+From the repository root:
 
-## 5. How to do things
+    PYTHONPATH=backend uv run --with-requirements requirements.txt python -m pytest backend --ignore=backend/py_sandbox
 
-Run tests (repo root):
+For the Python-sandbox tests, run that package separately when appropriate:
 
-```bash
-PYTHONPATH=backend:. uv run --with-requirements requirements.txt --with pytest python -m pytest backend tests -q --ignore=backend/py_sandbox
-```
+    PYTHONPATH=backend uv run --with-requirements requirements.txt python -m pytest backend/py_sandbox
 
-Contract scan: `PYTHONPATH=backend:. python backend/generalization/contract_scan.py` must report 0.
+For the frontend, from **securequery/**:
 
-- Model-call limits: always go through `core.call_budget` (`spend`, `question_budget`, `memo`, `part`, `stoppable`, `bind` for threads). New model call sites must spend from the budget. Per-question dedupe goes in `call_budget.memo()`.
-- New SQL patterns: add recipes in `question/recipes.py`, guards/rewrites in `llm_checker/` or `sql_agent/validator/`, triggered by wording, never by column names. Resolve columns via the roles API.
-- Failing question: reproduce with a fake model first (see `backend/tests/test_token_loops.py` helpers `make_final`, `Counter`, `_api_stage_fakes`), fix, add a test.
-- No `backend/tests/__init__.py` (clashes with repo-root `tests/`). Package tests live in `<package>/test/`.
-- Env knobs are documented in `.env.example` (including `SECUREQUERY_MAX_MODEL_CALLS` and `SECUREQUERY_MAX_MODEL_CALLS_SPLIT`).
-- macOS: `sed -i` needs `''`; prefer Python or Edit for file changes.
+    npm test
+    npx tsc --noEmit
+    npm run lint
+    npm run build
 
-## 5b. Main settings (all in `.env.example`)
+These are suggested verification commands, not results from this handover task. No tests were run while writing this document.
 
-| Setting | Default | Meaning |
-|---|---|---|
-| `SECUREQUERY_MAX_MODEL_CALLS` / `_SPLIT` | 24 / 40 | model calls per question / per split question (floor 8 per part) |
-| `SECUREQUERY_MAX_CONCURRENT_MODEL_CALLS` | 4 | process-wide concurrency cap for model calls |
-| `SECUREQUERY_MODEL_MAX_RETRIES`, `_RETRY_SECONDS`, `_TIMEOUT_SECONDS` | 3, 30, 180 | Azure backoff and timeout |
-| `AZURE_REASONING_EFFORT`, `AZURE_MAX_COMPLETION_TOKENS` | low, 8192 | reasoning effort and reply cap (cap counts hidden reasoning tokens) |
-| `SECUREQUERY_SPEC`, `_CHECKER_SPEC`, `_SPEC_DAY`, `_SPEC_TRIM` | on, on, off, on | form route for writer / checker, day-grain shapes, per-question schema trimming |
-| `SECUREQUERY_CHECKER_REVIEW` | auto | checker self-review policy |
-| `SECUREQUERY_SPLIT_FIRST`, `_SPLIT_PARALLEL` | on, on | split multi-part questions up front, run parts in parallel |
-| `SECUREQUERY_GENERATOR_CALL_LIMIT` | 1 | writer agent-loop calls before the direct capped call |
-| `SECUREQUERY_QUESTION_TIMEOUT_SECONDS` | 1200 | stream route time limit |
-| `SECUREQUERY_QUESTION_LOG` | backend/question_log.jsonl | history path (point scratch servers elsewhere) |
+## 3. Repository map
 
-## 5c. Repo state
+### Backend
 
-- Branch `sql_agent`, large uncommitted tree (about 130 changed or new files). Nothing was committed on the user's behalf.
-- `securequery/lib/datasetUtils.ts` shows as deleted in git and was not deleted by this work: check that nothing needs it (`cd securequery && npx tsc --noEmit && npx vitest run`).
-- The frontend gained dictionary notes in the import confirmation (`DictionaryNotes.tsx`). The guided intro was started and dropped; do not assume it exists.
-- Memory notes for future sessions live in the user's Claude memory (generalise across datasets; max 2 agents; deferred ideas).
+| Path | Responsibility |
+|---|---|
+| **backend/api/main.py** | FastAPI routes, dataset mounting, query orchestration, streaming, feedback and sandbox endpoints. This is the API entry point. |
+| **backend/core/** | Shared runtime: model retries and concurrency, per-question call budgets, answer storage, dataset role lookup, dictionary import, shared prompt contracts and patient summaries. |
+| **backend/question/** | Query planning and question meaning: structured query form, pandas twin, splitting, minimum-size relaxation, routing and SQL recipes. |
+| **backend/sql_agent/** | SQL writer workflow, prompt, SQLGlot validation and safety checks, repairs, DuckDB execution, result building and verified examples. |
+| **backend/forge/** | Pandas writer/checker pipeline, dataset brief, data-preparation checks, restricted execution helpers and plain-code result referee. |
+| **backend/llm_checker/** | Optional independent SQL checker, including its generation, review, validation and rewrite logic. |
+| **backend/verification/** | Cross-check loop, checker selection, SQL-to-checker result mapping, explanations, feedback and question history. |
+| **backend/viz_agent/** | Agent-produced chart specifications and chart usefulness checks. The browser renders the chart. |
+| **backend/rag/** | Notebook and research-paper retrieval, Jina embedding setup and Chroma index builders. |
+| **backend/py_sandbox/** | Validation and child-process runner for user-written Python in the SQL Sandbox. |
 
-## 5d. Verified answer store
+The backend was reorganized into these packages to make ownership clearer. See **backend/STRUCTURE.md** for import conventions, runtime files and the package test layout.
 
-- **What:** `backend/core/answer_store.py`, git-ignored SQLite `backend/answer_store.sqlite`. An answer both methods agreed on (status success, `cross_check.status == "agreed"`) is kept after the viz stage, so a repeat costs no model call, cross-check or chart call. Hooked in `api/main.py` `_stored_answer` / `_remember_answer`, used by `_query` and the stream route (one progress line "Reusing a verified answer").
-- **Key:** `(dataset fingerprint, normalized question, pipeline key)`. Fingerprint = hash of column names/dtypes, the data and the dictionary (computed at mount). Normalized = lower case, single spaces, no trailing `?.!`. Pipeline key = `PIPELINE_VERSION` + model provider + hash of answer-affecting settings (`SECUREQUERY_SPEC`, `_CHECKER_SPEC`, `_SPEC_DAY`, `_CHECKER`, `_CHECKER_REVIEW`). Exact match only.
-- **Reused:** when not `fresh: true`, no conversation history, no scope, entry younger than `SECUREQUERY_ANSWER_STORE_MAX_DAYS` (30, 0 = no limit), store not `off`. Result carries `metadata.reused = {at, calls_saved, tokens_saved}`. Cap `SECUREQUERY_ANSWER_STORE_MAX_ENTRIES` (500, least recently used dropped). A new fingerprint for a dataset drops its older entries. A "down" rating (`/v1/feedback`) deletes the entry.
-- **Never stored:** disagreements, errors, general (not checked) answers, follow-ups, scoped questions, split parts (only the combined top-level result).
-- **Clear:** delete the sqlite file, or bump `PIPELINE_VERSION` in `answer_store.py`. **Bump `PIPELINE_VERSION` whenever a change can alter answers** (new rewrite, guard, form rule, prompt), or old answers keep being served.
-- Store failures are logged once and the question is answered as if there were no store.
+### Web app
 
-## 6. Leave untouched
+| Path | Responsibility |
+|---|---|
+| **securequery/app/page.tsx** and **components/ClinQueryApp.tsx** | App entry point, top-level frame and navigation between views. |
+| **securequery/context/DatasetProvider.tsx** | Shared dataset, active view, conversation and UI state; imports, mounts, switches and removes datasets. |
+| **securequery/components/views/** | Analysis Workspace, Datasets, Dataset Insights, Variable Dictionary, SQL Sandbox, Patient Lookup and FAQ screens. |
+| **securequery/components/ImportDatasetModal.tsx** | Cohort/dictionary import, import choices, data review and acceptance of suggested fixes. |
+| **securequery/lib/agentClient.ts** | Browser-side API client, response mapping, query stream parsing, model controls and feedback requests. |
+| **securequery/app/api/agent/** | Next.js server-side proxy routes to FastAPI. They keep the API endpoint on the server and forward requests. |
+| **securequery/lib/csv.ts**, **csvFast.ts**, **dataDictionary.ts**, **dictionaryDetect.ts** | CSV parsing and dictionary detection/normalization. |
+| **securequery/lib/autoCharts.ts**, **vizSpec.ts**, **echartsOptions.ts**, **plotlyFigure.ts** | Chart recommendations and safe conversion of chart specs into browser charts. |
+| **securequery/lib/persist.ts**, **storagePolicy.ts**, **rememberedMerge.ts** | Optional browser persistence and restoration behavior. |
+| **securequery/lib/types.ts** | Frontend data and API result types. |
 
-- User data and runtime files: `.env`, `question_log.jsonl`, `data_team_reports.jsonl`, `sql_agent/agent.log`, `verified_examples.jsonl`, anything in `data/`.
-- Repo-root scripts and CSVs (`pilot.py`, `score.py`, `build_benchmark.py`, `benchmark*.csv`, `results.csv`) and `forge-mini-pilot-tyrone-merge-ui-adapter/`.
-- Test goldens and held-out question truths in `question_bank/`.
-- `known_violations.py` (stays empty); the contract scan.
-- Anything that calls Azure from your session. Committing or pushing.
-- The four dropped analysis forks (guided intro, token measurement, structure review, ponytail audit): do not resume them unless the user asks.
+The app currently presents seven views: Analysis Workspace, Datasets, Dataset Insights, Variable Dictionary, SQL Sandbox, Patient Lookup and FAQ. CodeMirror is dynamically loaded only for the Sandbox.
+
+## 4. Features already implemented
+
+### Dataset import and interpretation
+
+- Cohort and dictionary CSVs are parsed in the browser, then sent to FastAPI for mounting.
+- Dictionary import supports different layouts and user choices about which columns identify variable names and which descriptions, units or labels the model can use.
+- Import checks are implemented as regular code in **backend/forge/prep.py**, not as model agents. The UI asks the user before applying suggested changes.
+- The role API in **backend/core/dataset_roles.py** is the canonical way for backend logic to identify entity, stay, day, level, type and identifier roles. Add rules based on question wording and dictionary information, not a hard-coded data column name or observed cell values.
+- Patient-scoped analysis filters the mounted dataset on the server. The patient identifier is not included in the question sent to the model.
+- Large CSV parsing and dashboard calculations use chunked or single-pass code to avoid unnecessary browser work.
+
+### Question answering and checking
+
+- The default engine is **sql_agent**; **SECUREQUERY_ENGINE=forge** switches to the experimental pandas-writer pipeline.
+- The default checker is the pandas checker in **backend/forge/**; **SECUREQUERY_CHECKER=llm** selects the independent SQL checker. Only one checker runs for a question.
+- The writer's structured form can compile supported question shapes into SQL in code; unsupported shapes use the free SQL generation, validation, repair and execution workflow.
+- Multi-part questions can be split before answering and run in parallel. An agreed empty result can get one retry with the minimum-size rule relaxed.
+- **backend/core/call_budget.py** tracks model calls across the writer, checker, retries and split parts. Calls should go through this budget; duplicate per-question work can use its memo.
+- The referee compares the answer shape, unit, groups, counts and values. Feedback between agents describes the kind of mismatch without passing the other side's SQL or answer values.
+- Repeated verified answers can be reused from **backend/core/answer_store.py**, a local SQLite store. The key includes the dataset fingerprint, normalized question and an answer-affecting pipeline key. Bump its **PIPELINE_VERSION** when changing logic that could change an answer.
+- Follow-up turns can carry earlier questions, summaries and SQL. They are context only; they may contain aggregate result values or literal filter values from earlier turns.
+
+### Charts, evidence and sandbox
+
+- The visualization agent proposes up to four chart specifications; the browser uses ECharts or Plotly to draw them. The chart explorer supports switching and adjusting chart choices, including histograms and Sankey-style views.
+- The analysis screen includes answer summaries, SQL, how-computed details, cross-check status, chart tabs and an evidence view for documentation answers.
+- SQL Sandbox is read-only and executes validated queries against the mounted DuckDB table.
+- Python mode is hand-written code only; the model does not generate the code. It runs in a restricted child process with an AST allow-list, bounded time/output/results and a small module allow-list. This is not an OS-level security boundary. Keep Python mode off for deployments with real patient data until it is placed in an OS/container sandbox.
+- Documentation search uses the pinned Jina Embeddings v2 Small model and Chroma. **backend/rag/rag_core.py** includes separate notebook and paper ingestion logic; **backend/rag/build_chroma_index.py** builds the notebook portion from exported **notebook_*.json** files. The runtime serves cited evidence through **backend/rag/service.py**.
+
+### API endpoints
+
+FastAPI routes are in **backend/api/main.py**. The current public route set includes:
+
+| Endpoint | Use |
+|---|---|
+| GET /health | API health. |
+| GET /v1/model, POST /v1/model, POST /v1/connection/test | Read/change provider and check model connectivity. |
+| POST /v1/datasets/mount, GET /v1/datasets/{dataset_id}/schema | Mount a cohort and inspect its schema. |
+| POST /v1/query, POST /v1/query/stream | Answer a question, optionally as progress events. |
+| POST /v1/sql/run | Run a SQL Sandbox query. |
+| GET /v1/python/info, POST /v1/python/run | Read Python Sandbox limits and run user code. |
+| POST /v1/feedback, POST /v1/data-team-report | Record answer feedback or report an issue. |
+
+The web app exposes corresponding same-origin proxy paths under **/api/agent/**. Add or change both the FastAPI route and its proxy/client mapping when adding a browser-facing API operation.
+
+## 5. Data, privacy and deployment limits
+
+These constraints matter when making product or architecture changes:
+
+- The cohort is uploaded to the API and stored in that process's memory while mounted. The API needs the actual rows to execute SQL and pandas calculations.
+- The language model does not receive raw cohort rows or cell values as direct prompt input. It receives the question, relevant schema and dictionary content, and conversation context. Follow-up context can contain earlier answer summaries and SQL, which may contain aggregate values and literal filter values.
+- SQL generation is read-only and validated before execution. Patient/stay identifiers are blocked from plain result columns by default; aggregate counts over an identifier are allowed.
+- Never reveal a result as verified if the checks disagree. The exception is the explicit shared-groups case: rows both methods produced and agreed on may be shown with an explanation. General answers and clarifications are not marked as cross-checked.
+- User data, model keys and runtime logs are sensitive. Keep secrets in **.env**; do not check in **.env**, patient data, logs, saved answers or local Chroma contents.
+- The browser can keep datasets in tab memory/session storage and offers optional unencrypted IndexedDB storage via “Remember on this device.” Do not enable browser persistence for real data deployments.
+- Run one API process, because datasets are held in process memory. A restart loses mounted datasets and the active browser tab must remount them.
+- There is no in-app authentication or per-user dataset ownership. A shared API process indexes mounted datasets by dataset ID; do not use one deployment for unrelated users or real patient data until authentication and ownership isolation are added.
+- The Python sandbox is not a hardened operating-system jail. Treat it as synthetic-data-only for now.
+
+## 6. Important environment settings
+
+The full list and comments are in the repository-root **.env.example**. Most useful switches:
+
+| Variable | Effect |
+|---|---|
+| **PROVIDER**, Azure OpenAI settings, local llama.cpp settings | Select/configure the model provider. |
+| **SECUREQUERY_ENGINE** | **sql_agent** by default; **forge** selects the experimental pandas pipeline. |
+| **SECUREQUERY_CHECKER** | **pandas** by default; **llm** selects the SQL checker. |
+| **SECUREQUERY_CROSS_CHECK** | On by default; turning it off returns an explicitly unchecked SQL answer. |
+| **SECUREQUERY_MAX_MODEL_CALLS**, **SECUREQUERY_MAX_MODEL_CALLS_SPLIT** | Per-question model-call ceilings; defaults are 24 and 40. |
+| **SECUREQUERY_MAX_CONCURRENT_MODEL_CALLS** | Process-wide model-call concurrency limit; default 4. |
+| **SECUREQUERY_QUESTION_TIMEOUT_SECONDS** | Maximum streamed-question run time; default 1200 seconds. |
+| **SECUREQUERY_ANSWER_STORE** | Turns verified-answer reuse on/off. |
+| **SECUREQUERY_RAG** | Turns notebook/paper retrieval on/off. |
+| **SECUREQUERY_PYTHON_SANDBOX** | Turns Python Sandbox on/off. |
+| **SECUREQUERY_STATE_DIR** | Directory for saved answers and other backend state. |
+
+Model-call code must use the shared budget and runtime in **backend/core/**. Add new environment settings to **.env.example** and keep the README/deployment notes in sync.
+
+## 7. Work already completed
+
+The repository history shows these project milestones:
+
+- Started as a synthetic ICU data-analysis pilot and grew a SQL agent and web interface.
+- Added dataset upload, data dictionary handling, Dataset Insights, patient lookup, charting and a SQL Sandbox.
+- Reorganized the backend into packages and separated shared core, question planning, writing, checking, visualization and verification responsibilities.
+- Added independent answer checking with a plain-code referee, structured disagreement feedback and an honest cannot-verify state.
+- Added query splitting, per-question model-call limits, Azure retry/concurrency handling and verified-answer reuse.
+- Added a richer analysis workspace, chart selection/exploration, explanations of how answers were computed, guided tour and question history features.
+- Added notebook/research-paper RAG with citations and an evidence panel; changed visualization to chart specifications and removed the older Python chart-code execution path.
+- On 3 Dec 2026, commit **9307bb9** removed development-only evaluation suites, held-out fixtures and several unused tools from the tracked repository. The old handover's test totals and generalization-contract scan no longer describe the current checkout. Do not assume deleted test modules, **backend/question_bank/** or **backend/generalization/** are present.
+
+The previous handover recorded a historical local run of 2,300 backend tests passed, 25 skipped, 4 expected failures, and 256 frontend tests passed with TypeScript clean. Those numbers predate the 3 Dec removal and have not been rerun against the current checkout. They are historical only, not a current quality claim.
+
+The product-facing name is ClinQuery (it was SecureQuery). Internal setting names, the package name and browser-storage keys still use **SECUREQUERY**/**securequery**; treat those as compatibility-sensitive and do not mass-rename them without a migration plan.
+
+## 8. Current priorities and known gaps
+
+1. Re-run the retained backend and frontend checks before behavior changes; the last recorded test counts are stale. Consider restoring a small, synthetic, committed regression set for core generalization and query behavior if future work needs it. Held-out patient-question fixtures were removed from the tracked tree.
+2. Continue splitting the largest backend modules without behavior changes, especially **backend/llm_checker/agent.py**, **backend/question/query_spec.py** and **backend/api/main.py**. Check their current line counts before planning a refactor.
+3. Run model-quality evaluation only with user authorization and the intended model. The prior benchmark harness and held-out set were removed; do not claim a current Azure or held-out score.
+4. Keep the writer/checker independent and ensure all dataset semantics come from the dictionary/roles API. The synthetic data under **data/** is a fixture, not a source of hard-coded production column names.
+5. Clarify how the notebook exports, paper markdown and Chroma index are produced and versioned. The Chroma index is not tracked in git; do not delete or overwrite a local copy casually.
+6. Before real-data deployment, add authentication and per-user dataset isolation, and move Python execution into an OS-level sandbox or disable it.
+7. The non-streaming query route and streaming query route have different timeout/cancellation behavior. Revisit them together if changing long-running query handling.
+8. Keep answer-store invalidation correct: bump **PIPELINE_VERSION** for answer-affecting prompt, form, validator or rewrite changes.
+
+## 9. Safe implementation workflow
+
+- Start each session by checking **git status --short** and reading the relevant project guide.
+- Do not call Azure or perform live model end-to-end tests from an agent session. The user runs those checks.
+- Do not commit or push unless the user asks. Keep local edits reviewable.
+- Reproduce logic bugs with a deterministic fake model or fixture first. Add or update a focused regression test, then run the relevant retained tests.
+- For a new question behavior, follow the path through **backend/question/**, **backend/sql_agent/**, **backend/forge/** and **backend/verification/**. Test both correct agreement and safe failure/disagreement.
+- Resolve columns only through **backend/core/dataset_roles.py** and the imported dictionary. Never hard-code fixture column names or infer their meaning from data values.
+- Route new model calls through **backend/core/call_budget.py** and the shared model runtime. Use its memo for repeated work within one question.
+- For an API change, update its route in **backend/api/main.py**, the Next.js proxy under **securequery/app/api/agent/**, client types/mapping in **securequery/lib/agentClient.ts**, and relevant tests/docs.
+- For a screen change, keep data/API transformations in the existing **securequery/lib/** modules and view components under **securequery/components/views/**. Preserve keyboard focus, visible status labels, reduced motion and contrast rules from **securequery/DESIGN.md**.
+- Do not add patient rows, credentials, local logs, answer-store files or generated Chroma data to commits.
+
+## 10. Further reading
+
+- **backend/STRUCTURE.md** — package boundaries, import rules and backend test layout.
+- **docs/architecture.md** — project flow and original ownership notes. Some team/status information there is historical; confirm before relying on it.
+- **securequery/README.md** — local run, data dictionary, sandboxes, checker and product behavior.
+- **securequery/PRODUCT.md** and **securequery/DESIGN.md** — product promises and UI system.
+- **.env.example** — model, budget, checker, persistence and RAG settings.

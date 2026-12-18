@@ -50,9 +50,9 @@ export const TOUR_STEPS: readonly TourStep[] = [
   {
     id: "welcome",
     kind: "info",
-    title: "Welcome to SecureQuery",
+    title: "Welcome to ClinQuery",
     body: [
-      "This tour walks through setting up SecureQuery, exploring a patient dataset, asking a question, and reviewing the result.",
+      "This tour walks through setting up ClinQuery, exploring a patient dataset, asking a question, and reviewing the result.",
       "All examples use made-up data. The tour does not upload files or run an analysis. Press Esc or choose Skip tour to close it.",
     ],
   },
@@ -64,7 +64,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     side: "left",
     preview: "model",
     body: [
-      "SecureQuery uses the Azure OpenAI deployment configured for its agent API. Azure OpenAI is the only model available in the app.",
+      "ClinQuery uses the Azure OpenAI deployment configured for its agent API. Azure OpenAI is the only model available in the app.",
       "Check the status before asking a question. If setup is needed, the panel lists the missing settings. The connection test sends a short check without cohort records.",
     ],
   },
@@ -88,7 +88,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     side: "below",
     preview: "checks",
     body: [
-      "Before adding a dataset, SecureQuery checks for values that may be unusual or inconsistent, such as an age outside the expected range.",
+      "Before adding a dataset, ClinQuery checks for values that may be unusual or inconsistent, such as an age outside the expected range.",
       "Review each suggestion and select only the changes you want. Nothing changes until you confirm them.",
     ],
   },
@@ -128,7 +128,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     view: "dictionary",
     body: [
       "The Variable Dictionary explains what each column means, its type and units, and whether it describes a patient or a visit/day.",
-      "Check the definitions and notes for variables you plan to use. Clear descriptions help SecureQuery choose the right columns and counting rules.",
+      "Check the definitions and notes for variables you plan to use. Clear descriptions help ClinQuery choose the right columns and counting rules.",
     ],
   },
   {
@@ -166,7 +166,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     view: "workspace",
     body: [
       "An answer includes a short explanation and a result table or chart. A green check means both validation methods agreed.",
-      "If the checks disagree, SecureQuery flags the result instead of presenting it as verified. The values shown here are made up.",
+      "If the checks disagree, ClinQuery flags the result instead of presenting it as verified. The values shown here are made up.",
     ],
   },
   {
@@ -179,7 +179,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
     view: "workspace",
     body: [
       "Use the inspector tabs to view the chart, result table, SQL query, and methodology behind an answer.",
-      "Review the query and assumptions to see how SecureQuery produced the result. The code and numbers here are examples only.",
+      "Review the query and assumptions to see how ClinQuery produced the result. The code and numbers here are examples only.",
     ],
   },
   {

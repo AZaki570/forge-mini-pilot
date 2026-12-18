@@ -15,7 +15,7 @@ const plexMono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "SecureQuery: clinical data workbench",
+  title: "ClinQuery: clinical data workbench",
   description:
     "Client-side biostatistical exploration with deterministic stats and local CSV ingest.",
 };

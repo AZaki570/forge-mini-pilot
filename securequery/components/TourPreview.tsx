@@ -52,7 +52,7 @@ function ModelPreview() {
           <div className="min-w-0 flex-1">
             <p className="text-[13px] font-semibold">Azure OpenAI</p>
             <p className="mt-1 text-[12px] leading-relaxed text-[#55525e]">
-              Uses the Azure deployment configured for the SecureQuery agent API.
+              Uses the Azure deployment configured for the ClinQuery agent API.
             </p>
           </div>
           <span className="shrink-0 rounded-full bg-white px-2 py-1 text-[12px] font-medium text-[#3d3a45]">Selected</span>

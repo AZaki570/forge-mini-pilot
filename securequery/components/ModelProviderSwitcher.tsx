@@ -32,7 +32,7 @@ const STATUS_COLORS: Record<DisplayStatus, { dot: string; pill: string }> = {
   unavailable: { dot: "bg-[#b91c1c]", pill: "bg-[#fbeaea]" },
 };
 
-/** Azure OpenAI is the only model provider users can select in SecureQuery. */
+/** Azure OpenAI is the only model provider users can select in ClinQuery. */
 export function ModelProviderSwitcher() {
   const [provider, setProvider] = useState<ModelProvider | null>(null);
   const [status, setStatus] = useState<DisplayStatus>("loading");

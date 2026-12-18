@@ -1,9 +1,9 @@
-/** FAQ content for the SecureQuery site: written in advance, no model involved. */
-export const FAQ_CATEGORIES = ["About SecureQuery", "Getting started", "Answers you can trust", "Privacy and data", "Tools and pages"] as const;
+/** FAQ content for the ClinQuery site: written in advance, no model involved. */
+export const FAQ_CATEGORIES = ["About ClinQuery", "Getting started", "Answers you can trust", "Privacy and data", "Tools and pages"] as const;
 export type FaqCategory = (typeof FAQ_CATEGORIES)[number];
 
 export const FAQ_CATEGORY_DESCRIPTIONS: Record<FaqCategory, string> = {
-  "About SecureQuery": "A quick overview of what SecureQuery does and who it helps.",
+  "About ClinQuery": "A quick overview of what ClinQuery does and who it helps.",
   "Getting started": "Prepare your data and ask clear questions with useful results.",
   "Answers you can trust": "Learn how answers are checked and what to do when checks disagree.",
   "Privacy and data": "See what is stored, what reaches the model, and which model is available.",
@@ -22,15 +22,15 @@ export interface FaqEntry {
 export const FAQ: FaqEntry[] = [
   {
     id: "what-is",
-    category: "About SecureQuery",
-    question: "What is SecureQuery?",
+    category: "About ClinQuery",
+    question: "What is ClinQuery?",
     answer:
-      "SecureQuery is a workbench for asking questions about clinical data in plain English. You import a patient cohort, type a question such as \"What is the average age by sex?\", and get back an answer, a table or chart, and the exact SQL that produced it. No SQL knowledge is needed, and every answer can be inspected.",
+      "ClinQuery is a workbench for asking questions about clinical data in plain English. You import a patient cohort, type a question such as \"What is the average age by sex?\", and get back an answer, a table or chart, and the exact SQL that produced it. No SQL knowledge is needed, and every answer can be inspected.",
     keywords: ["what", "securequery", "about", "overview", "purpose", "tool", "workbench"],
   },
   {
     id: "who-for",
-    category: "About SecureQuery",
+    category: "About ClinQuery",
     question: "Who is it for?",
     answer:
       "Clinicians, researchers and analysts who work with patient data (built around ICU patient-day data) and want quick, checkable answers without writing queries or waiting for a data team.",
@@ -38,7 +38,7 @@ export const FAQ: FaqEntry[] = [
   },
   {
     id: "offers",
-    category: "About SecureQuery",
+    category: "About ClinQuery",
     question: "What can I do with it?",
     answer:
       "Ask questions in chat and get checked answers; browse Dataset Insights (automatic charts, missing-data and distribution summaries); read the Variable Dictionary; look up a single patient; write your own read-only SQL in the SQL Sandbox; turn results into charts and Python code; and pin the questions you ask often.",
@@ -49,7 +49,7 @@ export const FAQ: FaqEntry[] = [
     category: "Getting started",
     question: "How do I import a cohort?",
     answer:
-      "Use Import Cohort + Dictionary in the header or on the Datasets page. You need two CSV files: the cohort data and a data dictionary describing each variable. SecureQuery can suggest fixes to the data (for example inconsistent labels) and you review them before the dataset is mounted.",
+      "Use Import Cohort + Dictionary in the header or on the Datasets page. You need two CSV files: the cohort data and a data dictionary describing each variable. ClinQuery can suggest fixes to the data (for example inconsistent labels) and you review them before the dataset is mounted.",
     keywords: ["import", "upload", "csv", "dictionary", "file", "mount", "load", "start"],
   },
   {
@@ -65,7 +65,7 @@ export const FAQ: FaqEntry[] = [
     category: "Getting started",
     question: "Is each row a patient?",
     answer:
-      "In the ICU patient-day layout, no: each row is one day in the ICU for one patient, so a patient appears on many rows. SecureQuery accounts for this. Counting people uses distinct patient IDs, and patient-level averages and percentages are calculated once per patient, not once per day.",
+      "In the ICU patient-day layout, no: each row is one day in the ICU for one patient, so a patient appears on many rows. ClinQuery accounts for this. Counting people uses distinct patient IDs, and patient-level averages and percentages are calculated once per patient, not once per day.",
     keywords: ["row", "patient", "day", "icu", "grain", "distinct", "count", "duplicate"],
   },
   {
@@ -81,7 +81,7 @@ export const FAQ: FaqEntry[] = [
     category: "Answers you can trust",
     question: "How do I know an answer is correct?",
     answer:
-      "For data questions, SecureQuery normally compares the SQL agent's result with a separate checker that uses a different method. When they agree, the answer is marked as checked. You can open the Verification inspector to review the SQL and checking details. If checking is turned off on the server, the answer is labeled \"Not checked.\"",
+      "For data questions, ClinQuery normally compares the SQL agent's result with a separate checker that uses a different method. When they agree, the answer is marked as checked. You can open the Verification inspector to review the SQL and checking details. If checking is turned off on the server, the answer is labeled \"Not checked.\"",
     keywords: ["verify", "check", "correct", "trust", "accurate", "referee", "two", "independent", "badge"],
   },
   {
@@ -89,7 +89,7 @@ export const FAQ: FaqEntry[] = [
     category: "Answers you can trust",
     question: "Why did I get \"I couldn't verify this answer\"?",
     answer:
-      "The SQL agent and checker did not agree within the allowed attempts, so SecureQuery does not mark the answer as verified. Try clarifying the measure or saying whether you want one overall result or a breakdown. You can also send the question to the data team.",
+      "The SQL agent and checker did not agree within the allowed attempts, so ClinQuery does not mark the answer as verified. Try clarifying the measure or saying whether you want one overall result or a breakdown. You can also send the question to the data team.",
     keywords: ["verify", "disagree", "cannot", "couldn", "failed", "rounds", "rephrase", "data team", "withheld"],
   },
   {
@@ -97,7 +97,7 @@ export const FAQ: FaqEntry[] = [
     category: "Answers you can trust",
     question: "Why can an answer take a minute?",
     answer:
-      "Answer time depends on the question, the size of the data being queried, and the connection to the AI service. SecureQuery also checks results; when the first two methods disagree, it may take extra attempts to resolve the difference.",
+      "Answer time depends on the question, the size of the data being queried, and the connection to the AI service. ClinQuery also checks results; when the first two methods disagree, it may take extra attempts to resolve the difference.",
     keywords: ["slow", "time", "long", "wait", "speed", "fast", "minute", "performance", "rounds"],
   },
   {
@@ -105,7 +105,7 @@ export const FAQ: FaqEntry[] = [
     category: "Answers you can trust",
     question: "Can I use an answer to make clinical decisions?",
     answer:
-      "No. SecureQuery is for exploring and understanding a cohort. Two agreeing methods make a wrong answer less likely, but they can share the same misreading of your question. Read the SQL and assumptions, and confirm anything important before acting on it.",
+      "No. ClinQuery is for exploring and understanding a cohort. Two agreeing methods make a wrong answer less likely, but they can share the same misreading of your question. Read the SQL and assumptions, and confirm anything important before acting on it.",
     keywords: ["clinical", "decision", "medical", "safe", "rely", "diagnosis", "treatment", "reliable", "limits"],
   },
   {
@@ -129,7 +129,7 @@ export const FAQ: FaqEntry[] = [
     category: "Privacy and data",
     question: "What can the AI model see?",
     answer:
-      "The model receives your question and dataset details such as column names, types, and relevant dictionary notes. Raw patient rows are not sent directly to the model; generated SQL runs on the server against your data. For follow-ups, SecureQuery may also send earlier questions, answer summaries, and SQL as context, which can include values from a previous result.",
+      "The model receives your question and dataset details such as column names, types, and relevant dictionary notes. Raw patient rows are not sent directly to the model; generated SQL runs on the server against your data. For follow-ups, ClinQuery may also send earlier questions, answer summaries, and SQL as context, which can include values from a previous result.",
     keywords: ["privacy", "data", "patient", "rows", "see", "private", "send", "model", "sent"],
   },
   {
@@ -143,9 +143,9 @@ export const FAQ: FaqEntry[] = [
   {
     id: "models",
     category: "Privacy and data",
-    question: "Which AI model does SecureQuery use?",
+    question: "Which AI model does ClinQuery use?",
     answer:
-      "Azure OpenAI is the only model available in SecureQuery. Its deployment is configured on the agent API, so there is no model choice to make in the app. If the connection is unavailable, start or check the agent API and use Retry API connection.",
+      "Azure OpenAI is the only model available in ClinQuery. Its deployment is configured on the agent API, so there is no model choice to make in the app. If the connection is unavailable, start or check the agent API and use Retry API connection.",
     keywords: ["azure", "provider", "openai", "deployment", "connection", "model"],
   },
   {

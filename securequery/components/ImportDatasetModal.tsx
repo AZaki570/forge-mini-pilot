@@ -364,7 +364,7 @@ export function ImportDatasetModal() {
                     onClick={(event) => {
                       event.preventDefault();
                       downloadTextFile(
-                        "securequery_data_dictionary_template.csv",
+                        "clinquery_data_dictionary_template.csv",
                         DATA_DICTIONARY_TEMPLATE_CSV,
                       );
                     }}

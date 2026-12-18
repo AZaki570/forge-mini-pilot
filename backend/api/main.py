@@ -1,4 +1,4 @@
-"""FastAPI adapter between SecureQuery and the existing SQL agent."""
+"""FastAPI adapter between ClinQuery and the existing SQL agent."""
 from __future__ import annotations
 
 import csv
@@ -268,7 +268,7 @@ async def _lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="SecureQuery SQL Agent API", version="0.1.0", lifespan=_lifespan)
+app = FastAPI(title="ClinQuery SQL Agent API", version="0.1.0", lifespan=_lifespan)
 _datasets: dict[str, MountedDataset] = {}
 
 _datasets_lock = threading.RLock()

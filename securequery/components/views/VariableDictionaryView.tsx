@@ -126,7 +126,7 @@ function DictionaryBody() {
 
   const exportCsv = () => {
     if (!activeDataset) return;
-    downloadTextFile("securequery_codebook.csv", exportCodebookCsv(activeDataset, profiles));
+    downloadTextFile("clinquery_codebook.csv", exportCodebookCsv(activeDataset, profiles));
   };
 
   return (

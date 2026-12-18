@@ -10,7 +10,7 @@ web
 Clinical researchers and analysts working on a patient cohort (for example ICU data). They import a cohort CSV with its data dictionary, ask questions in plain language, check the SQL behind each answer, and chart or export the result.
 
 ## Product Purpose
-SecureQuery is a clinical data workbench. A language-model agent turns a question into read-only SQL, the SQL is validated and run on the mounted cohort, and the result comes back as a table, metric or chart. Success means the analyst gets a correct, inspectable answer without patient rows leaving their data.
+ClinQuery is a clinical data workbench. A language-model agent turns a question into read-only SQL, the SQL is validated and run on the mounted cohort, and the result comes back as a table, metric or chart. Success means the analyst gets a correct, inspectable answer without patient rows leaving their data.
 
 ## Positioning
 The model receives the question, relevant schema and dictionary details, and follow-up context; it does not receive raw patient rows directly. Follow-up context can include earlier answer summaries and SQL, which may contain values from previous results. Data answers show their SQL and verification status so results can be audited.
@@ -27,7 +27,7 @@ Used at a desk in a research or hospital setting. Datasets are imported per brow
 - Stack: Next.js 16, React, Tailwind v4 on the front end; FastAPI and LangGraph on the back end.
 
 ## Brand Commitments
-Product name SecureQuery. Purple `#4e2a84` is the brand accent. IBM Plex Sans and Plex Mono are the typefaces.
+Product name ClinQuery. Purple `#4e2a84` is the brand accent. IBM Plex Sans and Plex Mono are the typefaces.
 
 ## Evidence on Hand
 Synthetic ICU cohort data only. No real patient data, customers, benchmarks or testimonials exist in the repository; none may be invented.

@@ -1,4 +1,4 @@
-# SecureQuery
+# ClinQuery
 
 ## Run the full stack locally
 

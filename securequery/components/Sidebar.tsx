@@ -35,12 +35,12 @@ export function Sidebar() {
             aria-hidden="true"
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#4e2a84] text-[14px] font-bold tracking-[-0.04em] text-white"
           >
-            SQ
+            CQ
           </span>
-          <span className="sr-only lg:hidden">SecureQuery</span>
+          <span className="sr-only lg:hidden">ClinQuery</span>
           <span className="hidden min-w-0 flex-col gap-0.5 lg:flex">
             <span className="text-[15px] font-semibold leading-tight text-[#1c1a22]">
-              SecureQuery
+              ClinQuery
             </span>
             <span className="text-[12px] leading-tight text-[#6b6875]">
               Clinical data workbench

@@ -31,8 +31,8 @@ export async function POST(request: Request) {
   } catch (err) {
     const timedOut = err instanceof Error && err.name === "TimeoutError";
     const message = timedOut
-      ? "The SecureQuery server didn't respond within 20 seconds. Make sure the backend is running, then try again."
-      : "Couldn't reach the SecureQuery server. Start the backend (npm run dev:api) and try again.";
+      ? "The ClinQuery server didn't respond within 20 seconds. Make sure the backend is running, then try again."
+      : "Couldn't reach the ClinQuery server. Start the backend (npm run dev:api) and try again.";
     return NextResponse.json({ detail: message }, { status: 502 });
   }
 }
